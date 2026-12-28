@@ -88,4 +88,7 @@ jobs:
       pages: write
       id-token: write
       actions: read
-    uses: l3a0/repo-template/.github/workflows/build-board.yml@main
+    uses: l3a0/repo-template/.github/workflows/build-board.yml@fd8317e537a3d85423757c56c034ace623878a81
+    with:
+      review-heading: Review complete
+      settled-rollup: "true"

@@ -1,11 +1,13 @@
-# CLAUDE.md — PROJECT_NAME
+# CLAUDE.md — options-journal
 
-<!-- TEMPLATE: replace this paragraph with the repo's premise. Say what the
-     project is, what it is for, and where the reasoning lives. Two or three
-     sentences. The premise is what every later ranking decision appeals to,
-     so write it before writing anything else. -->
+options-journal turns a brokerage account's option fills into trades and shows them on one page, where each trade can carry notes. Code lives in `src/options_journal`, with tests under `tests/`.
 
-PROJECT_NAME is TODO. Status: TODO. Code lives in `src/`, with tests under `tests/`.
+**The premise is what cannot be undone or recovered.** Two things rank above everything else.
+
+1. A push publishes. This repository is public, and a trade, a note or an account id pushed once stays public.
+2. A note exists nowhere but the journal. Trades can be downloaded from the broker again, and a lost or detached note cannot.
+
+[docs/design.md](docs/design.md) carries the full reasoning.
 
 **The tracker is authoritative for scope.** An unbuilt deliverable's issue is the source of truth for what it is and what it must do. The design doc at [docs/design.md](docs/design.md) carries the reasoning, the premise, and the considered-and-rejected register, and it links to the issue rather than competing with it. The design doc's `## How work is cut and ordered` carries the rules behind the order, meaning how a slice is cut and how the next one is picked. The slice itself lives on the tracker, in the three parts that section lists. Read an unbuilt deliverable's issue before proposing a change to it. Read the design doc for everything else, which includes every built deliverable and the reasoning behind all of them.
 
@@ -81,10 +83,7 @@ Clarity comes first. Write plain sentences a reader understands on one read. Pre
 
 **Say what a rule says, then point to it (owner directive, 2026-11-06).** A number chain such as "under case 3 of rule 5 of design.md's `### A fill is measured from the decision`" makes the reader open another file to learn what the sentence means, and the number breaks when the list moves. So a design doc, a charter, a CLAUDE.md or a diagram states what the rule requires in plain words, and a link to the section by name follows for a reader who wants more. A section link alone is fine where the sentence already says what happens. A list item in view of the sentence naming it needs no gloss, and neither does a heading.
 
-<!-- TEMPLATE: replace OWNER/REPO in the two link forms below with this
-     repository's owner and name, such as l3a0/new-repo. -->
-
-**Link every issue and pull request number (owner directive, 2026-09-26).** In a chat reply, a message to another session, or a Markdown file in this repository, each number is a Markdown link: `[#NN](https://github.com/OWNER/REPO/issues/NN)` for an issue and `[PR #NN](https://github.com/OWNER/REPO/pull/NN)` for a pull request. A number written out in prose, like "issue 52", takes the same link around the words. Link every mention, not only the first, including numbers inside lists, tables and summaries. A bare `#NN` in chat is text the owner has to copy into a browser, and GitHub renders a bare `#NN` in a repository file as plain text too. A report that links its first number and leaves the rest bare fails the same way. A number that belongs to another repository links there.
+**Link every issue and pull request number (owner directive, 2026-09-26).** In a chat reply, a message to another session, or a Markdown file in this repository, each number is a Markdown link: `[#NN](https://github.com/l3a0/options-journal/issues/NN)` for an issue and `[PR #NN](https://github.com/l3a0/options-journal/pull/NN)` for a pull request. A number written out in prose, like "issue 52", takes the same link around the words. Link every mention, not only the first, including numbers inside lists, tables and summaries. A bare `#NN` in chat is text the owner has to copy into a browser, and GitHub renders a bare `#NN` in a repository file as plain text too. A report that links its first number and leaves the rest bare fails the same way. A number that belongs to another repository links there.
 
 The prefix still matters. Issues and pull requests share one number space, so a bare number cannot tell the reader whether it names scope or work in review. An issue is `#NN` and a pull request is `PR #NN`.
 
@@ -171,8 +170,7 @@ When a heading changes, verify the Contents anchors still resolve. `tests/test_m
 
 ## Running things
 
-[README.md](README.md) carries the local commands and the steps for seeding a
-new repo from this template. `scripts/setup-repo.sh` applies the ruleset,
+[README.md](README.md) carries the local commands. `scripts/setup-repo.sh` applies the ruleset,
 the labels and CodeQL to a repository, reading them from
 `.github/rulesets/default.json` and `.github/labels.json`. Take `DRY_RUN=1`
 first if you want to see what it would send.
@@ -181,18 +179,15 @@ first if you want to see what it would send.
 
 A repo drifts when two surfaces describe the same thing and only one gets updated. The fix is to give each surface exactly one job, so nothing is stated twice.
 
-- **The test suite is the single authority for any number the prose quotes.** Prose states these numbers and never derives them. A document that recomputes a number is a second implementation of the calculation, and the two drift without either one looking wrong. This is the only place that rule is stated. Module 1 in [docs/optional-policies.md](docs/optional-policies.md) carries what it costs in practice, not the rule itself.
+- **The test suite is the single authority for any number the prose quotes.** Prose states these numbers and never derives them. A document that recomputes a number is a second implementation of the calculation, and the two drift without either one looking wrong. This is the only place that rule is stated.
 - **The design doc is the single authority for reasoning.** Code comments point at it rather than restating it.
 - **The issue is the single authority for unbuilt scope**, per the tracker directive above.
 
-<!-- TEMPLATE: list this repo's prose surfaces and what can drift between them.
-     The sibling `trading-strategies` repo's list is the worked example: line
-     anchors of the form `file.py#L12`, symbol names cited in prose, pinned
-     numbers, figure embeds, and generated artifacts that must be regenerated
-     rather than hand-edited.
+Three pairs can drift.
 
-     Delete this comment and keep everything else under this heading. The two
-     paragraphs below it apply to every repo, however many surfaces it has. -->
+1. `src/options_journal/engine.py` and `src/options_journal/web/engine.js` hold the same rules, and `tests/test_parity.py` fails when they part.
+2. A note's key is built in `src/options_journal/web/template.html` from the trade's account label, market text, dates, side and size. Both engines write that market text. `tests/js/page.test.js` pins one whole key, because a changed key hides every note already written.
+3. README.md describes the settings file and the data folder that `src/options_journal/build.py` reads. No test compares them.
 
 Before reporting a code change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that moves no line numbers and changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
 
@@ -200,12 +195,11 @@ A mechanical consequence of an edit is part of that edit, not a separate decisio
 
 ## Secrets and machine paths
 
-This repo is public. Tracked files never carry secrets or machine-specific paths. Machine-local config lives under `~/.config/PROJECT_NAME/`, and the design doc's Configuration section states the full rules. Sweep for leaks before any publish.
+This repo is public. Tracked files never carry secrets or machine-specific paths. Machine-local config lives under `~/.config/options-journal/`, and the design doc's Configuration section states the full rules. Sweep for leaks before any publish.
 
-<!-- TEMPLATE: name this repo's secrets and where they live. Credentials,
-     tokens, ping URLs, and notification topics are all secrets. A path that
-     names a machine or a person is not a secret but still does not belong in
-     a tracked file. -->
+The account names and ids live in `~/.config/options-journal/config.json`. Trades, positions, notes and every page built from them live under `~/.local/share/options-journal/`. None of it enters this repository, an issue, a pull request or a commit message, and neither does a count or a total drawn from it. Tests and examples use the symbols in `src/options_journal/sample.py` only.
+
+`.githooks/pre-push` runs `src/options_journal/leaks.py` on every commit a push would publish, once `git config core.hooksPath .githooks` has turned it on in a clone. It knows the shapes private data has. It cannot tell that a bare dollar amount or a sentence came from a real trade, so read the diff as well.
 
 ## Committing
 
@@ -240,11 +234,11 @@ Verify by executing, not by reading. Mutate the code and confirm a test fails. A
 
 So watch the run rather than assume it. `gh pr checks <n> --watch` blocks until every check settles, and `gh pr view <n> --json statusCheckRollup` says what each one concluded. When a check fails, read its log, fix the cause, and push again, in the same session and without waiting to be asked. A red check the owner finds first is work handed over unfinished.
 
-Three behaviours make the rule sharper than "look for a green tick". The first two were measured on pull requests in the `marketlake` repo this rule came from, and the third on this template's own first day.
+Three behaviours make the rule sharper than "look for a green tick". The first two were measured on pull requests in the `marketlake` repo this rule came from, and the third on the first day of [repo-template](https://github.com/l3a0/repo-template), which this repo was seeded from.
 
 1. **A conflicting pull request gets no run at all.** A `pull_request` workflow builds the merge ref, and a branch that conflicts has none, so no run is created. [PR #414](https://github.com/l3a0/marketlake/pull/414) there showed three green CodeQL entries and no `test` run whatsoever. An absent check reads as a short rollup rather than as a failure, so count what ran instead of scanning for red.
 2. **Green goes stale.** A run is computed against one merge ref, and a later merge to the base replaces it. [PR #433](https://github.com/l3a0/marketlake/pull/433) there read green after the branch had already conflicted underneath it. Re-read the rollup whenever the base has moved. Once the ruleset that `scripts/setup-repo.sh` applies is live, GitHub also marks a branch that does not hold the current `main` as out of date. That mark does not stop a merge through the admin bypass, and README.md's entry for the ruleset says when merges use it. So merge `main` into a branch marked out of date, and re-read the rollup before handing it over.
-3. **Red goes stale the same way, and costs more.** A failure inherited from the base survives in the rollup after the base has been fixed. This template's [PR #3](https://github.com/l3a0/repo-template/pull/3) carried a red `test` check from a run computed 25 seconds before the pull request that fixed its base merged. Rebasing made it green, and a monitor reading the older snapshot reported the failure again afterwards. A red check is a claim about one merge ref at one moment, so re-read it before acting, and check whether the pull request has already merged before fixing anything.
+3. **Red goes stale the same way, and costs more.** A failure inherited from the base survives in the rollup after the base has been fixed. repo-template's [PR #3](https://github.com/l3a0/repo-template/pull/3) carried a red `test` check from a run computed 25 seconds before the pull request that fixed its base merged. Rebasing made it green, and a monitor reading the older snapshot reported the failure again afterwards. A red check is a claim about one merge ref at one moment, so re-read it before acting, and check whether the pull request has already merged before fixing anything.
 
 Fix the cause rather than the symptom. A lint rule that fails on one file usually fails on its siblings, so sweep for the class. Re-running a job changes nothing the second time unless the failure was the runner rather than the code. Where a failure comes from another branch's merge rather than from this change, say so on the pull request instead of absorbing an unrelated fix into it.
 
@@ -279,20 +273,10 @@ claude plugin install l3a0@l3a0
 
 The skill leaves what each `band:N` label means to the repository, so a session reads it here.
 
-<!-- TEMPLATE: say what band:1, band:2 and band:3 mean in this repo, under
-     the ranking directive at the top of this file. For example, band:1 is
-     the shortest path to a product someone can use, and band:3 is work that
-     waits on evidence from using it. -->
+1. `band:1` marks a deliverable of the open slice.
+2. `band:2` marks work the open slice does not wait on.
+3. `band:3` is for work real use ranks below band 2, and gets its meaning here when the first issue needs it.
 
 ## Repo-specific policy
 
-<!-- TEMPLATE: policy that only this repo needs goes here. Two modules ship
-     with the template in docs/optional-policies.md, ready to move into this
-     section when the repo needs them:
-
-       1. Research pins, for a repo whose prose quotes measured numbers.
-       2. Cross-surface sweeps, for a repo with generated artifacts.
-
-     Paste the module's text under this heading, adapt its names to the repo,
-     and keep the heading. Delete the heading only if the repo needs neither
-     module. -->
+**A change to the engine is checked against the owner's real history before it merges.** The made-up trades cover the shapes known today, and the real history has more. The session runs the old and the new code on the saved replies on the owner's machine and compares every trade. The pull request says whether they matched, and gives no count, symbol or amount.

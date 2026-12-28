@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stops a push that would publish private trade data. Turn it on in each clone with
+#   git config core.hooksPath .githooks
+exec uv run --quiet python -m options_journal.leaks

@@ -164,6 +164,7 @@ if ! run gh api --method PATCH "repos/$repo/code-scanning/default-setup" \
   --raw-field query_suite=default \
   --raw-field threat_model=remote \
   --raw-field 'languages[]=actions' \
+  --raw-field 'languages[]=javascript-typescript' \
   --raw-field 'languages[]=python' >/dev/null 2>&1; then
   echo "  could not configure CodeQL. It needs code pushed and a language" >&2
   echo "  GitHub recognises, so re-run this script after the first push." >&2
