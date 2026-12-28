@@ -355,7 +355,7 @@ for (const now of ['2026-12-18T14:00:00Z', '2027-01-04T14:00:00Z']) {
     const everything = () => ['allTrades', 'allOpen', 'allOpenLots', 'allLive'].map((n) => sorted(page.get(n)));
     const before = everything();
     await refresh(page);
-    assert.match(page.html('#status'), /class="ok".*Refreshed .*\(trades through \d{4}-\d\d-\d\d\)$/);
+    assert.match(page.html('#status'), /class="ok".*Refreshed .*\(latest trade: [^)]+\)$/);
     assert.deepEqual(everything(), before);
     assert.match(page.node('#prog-pct').textContent, /^1 \//);
   });
@@ -433,18 +433,23 @@ test('an empty history does not clear an account that only has open positions', 
   assert.equal(page.rows('open-table'), 4);
 });
 
-test('the page says how far its trades reach, before and after a refresh', async () => {
-  // The history can lack today's fills, so the day it reaches is all the page can promise.
+test("the page gives each account's latest trade, before and after a refresh", async () => {
+  // One account's history can lack today's fills while the other's has them.
   const page = openPage(PAGE);
-  const days = [...page.seed.trades.map((t) => t.exit_date), ...page.seed.open_lots.map((l) => l.date)].sort();
-  const last = days.at(-1);
-  assert.match(page.text('#status'), new RegExp(`trades through ${last}`));
-  await refresh(page, (reply) => (reply.activities
-    ? { ...reply, activities: reply.activities.filter((a) => !a.trade_date.startsWith(last)) } : reply));
-  assert.doesNotMatch(page.text('#status'), new RegExp(`trades through ${last}`));
-  assert.match(page.text('#status'), /trades through \d{4}-\d\d-\d\d/);
+  const { trades, open_lots: lots } = page.seed;
+  const days = (label) => [
+    ...trades.filter((t) => t.account === label).map((t) => t.exit_date),
+    ...lots.filter((l) => l.account === label).map((l) => l.date)].sort();
+  const [a, b] = ['Account A', 'Account B'].map((label) => days(label).at(-1));
+  assert.ok(page.text('#status').includes(`(latest trade: Account A ${a}, Account B ${b})`));
+  let histories = 0;
+  await refresh(page, (reply) => (reply.activities && ++histories === 1
+    ? { ...reply, activities: reply.activities.filter((x) => !x.trade_date.startsWith(a)) } : reply));
+  const [, after, other] = /latest trade: Account A (\S+), Account B (\S+)\)/.exec(page.text('#status'));
+  assert.ok(after < a);
+  assert.equal(other, b);
   page.run('allTrades=[]; allOpenLots=[]');
-  assert.equal(page.run('throughDay()'), 'trades through —');
+  assert.equal(page.run('throughDay()'), 'latest trade: Account A —, Account B —');
 });
 
 test('a history that lost trades is not called complete', async () => {

@@ -1080,8 +1080,13 @@ async function fetchPrices(label, id, openLots){
 // Used to spot a history that came back short. Closed contracts only ever grow, while a trade count falls when a late leg joins two trades.
 const closedContracts=(ts)=>ts.reduce((n,t)=>n+t.size*(t.is_spread?2:1),0);
 let mostClosed=closedContracts(allTrades);
-// The broker's history can run a day behind its prices, so the page says how far it reaches.
-const throughDay=()=>'trades through '+([...allTrades.map(t=>t.exit_date), ...allOpenLots.map(l=>l.date)].sort().pop()||'—');
+// The broker's history can run a day behind its prices, so the page says how far each
+// account's reaches.
+function lastDay(label){
+  const mine=r=>r.account===label;
+  return [...allTrades.filter(mine).map(t=>t.exit_date), ...allOpenLots.filter(mine).map(l=>l.date)].sort().pop()||'—';
+}
+const throughDay=()=>'latest trade: '+Object.keys(ACCOUNTS).map(a=>a+' '+lastDay(a)).join(', ');
 async function refreshFromSnaptrade(){
   const status=document.getElementById('status'); const btn=document.getElementById('refresh-btn');
   if(!window.cowork||!window.cowork.callMcpTool) return;
