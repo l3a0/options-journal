@@ -1,7 +1,8 @@
 """Made-up trades for the tests and the sample page.
 
 Every symbol, price and account here is invented. `tests/test_no_private_data.py` allows
-option contracts on these symbols only, so a real trade pasted into the repo fails the suite.
+option contracts on these symbols only, so a real trade pasted into the repo in a common form
+fails the suite.
 """
 
 import random

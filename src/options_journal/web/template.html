@@ -257,7 +257,7 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
   </div>
 
   <div class="card">
-    <h2>P/L Calendar Heatmap <span style="font-weight:normal;text-transform:none;letter-spacing:0;color:#9ca3af;font-size:11px">(daily realized, YTD)</span></h2>
+    <h2>P/L Calendar Heatmap <span style="font-weight:normal;text-transform:none;letter-spacing:0;color:#9ca3af;font-size:11px">(daily realized)</span></h2>
     <div class="cal" id="calendar"></div>
     <div class="cal-legend"><span>Loss</span><span class="cell" style="background:#ef4444"></span><span class="cell" style="background:#fca5a5"></span><span class="cell" style="background:#eceff3"></span><span class="cell" style="background:#86efac"></span><span class="cell" style="background:#22c55e"></span><span>Gain</span></div>
   </div>
@@ -289,9 +289,9 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
     </div>
   </div>
 
-  <!-- Open position risk: aging + underwater (live marks) -->
+  <!-- Open position risk: aging + underwater -->
   <div class="card">
-    <h2>Open Position Risk <span style="font-weight:normal;text-transform:none;letter-spacing:0;color:#9ca3af;font-size:11px">(live marks · flags structures open &gt;7 days AND underwater)</span></h2>
+    <h2>Open Position Risk <span style="font-weight:normal;text-transform:none;letter-spacing:0;color:#9ca3af;font-size:11px">(latest prices · flags structures open &gt;7 days AND underwater)</span></h2>
     <div class="scroll" style="max-height:340px"><table class="jtable" id="openrisk-table"><thead><tr><th>Structure</th><th>Account</th><th>Opened</th><th>Days</th><th>Unrealized P/L</th><th>Flag</th></tr></thead><tbody></tbody></table></div>
     <div class="note" id="openrisk-note"></div>
   </div>
@@ -397,10 +397,10 @@ const JKEY = 'optionsTradeJournal.v1';
 const RKEY = 'optionsTradeJournal.reviews.v1';
 const SKEY = 'optionsTradeJournal.stopPct';
 
-// ---------- storage (graceful fallback if localStorage unavailable) ----------
-let memStore = {};
-function lsGet(k){ try { return window.localStorage.getItem(k); } catch(e){ return memStore[k] || null; } }
-function lsSet(k,v){ try { window.localStorage.setItem(k,v); return true; } catch(e){ memStore[k]=v; return false; } }
+// ---------- storage ----------
+// Reading throws when the browser has storage switched off, so each reader below handles that.
+function lsGet(k){ return window.localStorage.getItem(k); }
+function lsSet(k,v){ try { window.localStorage.setItem(k,v); return true; } catch(e){ return false; } }
 // The saved notes, or null when what is saved cannot be read. Nothing is ever written over that.
 function readNotes(){
   try { const m=JSON.parse(lsGet(JKEY)||'{}'); return (m && typeof m==='object' && !Array.isArray(m)) ? m : null; }
@@ -411,6 +411,7 @@ function readNotes(){
 function writeNote(id, note){
   const notes=readNotes();
   if(!notes) return 'The saved notes on this device cannot be read, so nothing was saved over them.';
+  if(JSON.stringify(notes[id])!==opened) return 'Another window changed this note after it was opened here. Copy this text, then open the note again.';
   if(note) notes[id]=note; else delete notes[id];
   if(!lsSet(JKEY, JSON.stringify(notes))) return 'This browser refused to store the note. Copy the text before closing.';
   ann=notes; return '';
@@ -418,8 +419,7 @@ function writeNote(id, note){
 // The review log, or null when it cannot be read, which is never written over either.
 function readReviews(){ try { const r=JSON.parse(lsGet(RKEY)||'[]'); return Array.isArray(r) ? r : null; } catch(e){ return null; } }
 function loadReviews(){ return readReviews() || []; }
-function saveReviews(a){ lsSet(RKEY, JSON.stringify(a)); }
-function loadStopPct(){ const v=+lsGet(SKEY); return (v && v>0) ? v : 50; }
+function loadStopPct(){ try { const v=+lsGet(SKEY); return v>0 ? v : 50; } catch(e){ return 50; } }
 let ann = readNotes() || {};
 let stopPct = loadStopPct();   // auto 1R = stopPct% of entry premium (stop-loss basis)
 
@@ -434,6 +434,7 @@ let currentView = 'ALL';
 let charts = {};
 let fStatus='all', fStruct='', fSym='';
 let editing = null; // tradeId currently in modal
+let opened;         // that trade's stored note as text, from when the modal opened
 
 // ---------- helpers ----------
 // Broker text, settings and notes go through esc() wherever they are put into HTML.
@@ -529,8 +530,11 @@ function journaledCount(ts){ return ts.filter(t=>{ const x=ann[t.tradeId]; retur
 function unmatchedNotes(){ const shown=new Set(allTrades.map(t=>t.tradeId)); return Object.keys(ann).filter(id=>!shown.has(id)); }
 function renderNotesAlert(){
   const lost=unmatchedNotes().filter(id=>(id.split('|')[3]||'')>=CONFIG.year).length;
-  document.getElementById('notes-alert').textContent = !readNotes() ? 'The saved notes on this device cannot be read. New notes will not be saved over them.'
-    : lost ? lost+(lost===1?' note matches':' notes match')+' no trade on this page. Export journal includes '+(lost===1?'it.':'them.') : '';
+  document.getElementById('notes-alert').textContent = [
+    !readNotes() ? 'The saved notes on this device cannot be read. New notes will not be saved over them.' : '',
+    !readReviews() ? 'The review log on this device cannot be read, so reviews are not saved.' : reviewProblem,
+    lost ? lost+(lost===1?' note matches':' notes match')+' no trade on this page. Export journal includes '+(lost===1?'it.':'them.') : '',
+  ].filter(Boolean).join(' ');
 }
 function renderProgress(){
   renderNotesAlert();
@@ -686,7 +690,7 @@ function renderCalendar(){
   const color=(v)=>{ if(v===undefined) return '#eceff3'; const i=Math.min(1,Math.abs(v)/maxAbs); if(v>0) return i>0.5?'#22c55e':'#86efac'; if(v<0) return i>0.5?'#ef4444':'#fca5a5'; return '#eceff3'; };
   let html=''; let cur=new Date(start); let wk='';
   while(cur<=end){
-    const ds=cur.toISOString().slice(0,10); const v=byD[ds];
+    const ds=dayOf(cur); const v=byD[ds];
     wk += `<div class="cell" title="${ds}: ${v===undefined?'no trades':fmt$(v)}" style="background:${color(v)}"></div>`;
     if(cur.getDay()===6){ html += `<div class="wk">${wk}</div>`; wk=''; }
     cur.setDate(cur.getDate()+1);
@@ -756,7 +760,8 @@ function updateRiskLbl(){
   else lbl.textContent='auto: '+(t&&t.autoRisk!=null?('$'+Math.round(t.autoRisk)+' / '+stopPct+'%'):'n/a');
 }
 function openEditor(id){
-  editing=id; const t=tradeById(id); if(!t) return; const x=ann[id]||{};
+  editing=id; const t=tradeById(id); if(!t) return;
+  const stored=(readNotes()||{})[id]; opened=JSON.stringify(stored); const x=stored||{};
   document.getElementById('m-title').textContent='Journal: '+t.market;
   document.getElementById('m-sub').textContent = `${t.account} · ${t.structure} · ${t.side} · entry ${t.entry_date} → exit ${t.exit_date} · P/L ${fmt$(t.trade_pl)} · R ${t.r==null?'n/a':fmtN(t.r,2)}`;
   document.getElementById('m-setup').value = x.setup||'';
@@ -933,7 +938,7 @@ function renderHoldTime(){
   document.getElementById('holdtime-note').innerHTML=`Held ≤7 days: <b style="color:${le>=0?'#047857':'#b91c1c'}">${fmt$(le)}</b> &nbsp;·&nbsp; held &gt;7 days: <b style="color:${gt>=0?'#047857':'#b91c1c'}">${fmt$(gt)}</b>. Win rate is usually similar across buckets — losses tend to cluster in the longer holds (a few big losers), so the lever is a loss-stop on aging positions, not closing winners early.`;
 }
 
-// ---------- Open position risk: aging + underwater (live marks) ----------
+// ---------- Open position risk: aging + underwater ----------
 function posPL(price, avg, units){ return (price*100 - avg) * units; }   // long: (mktVal - cost)*units; short works via signed units
 function computeOpenRisk(live, openLots, today){
   const openMap={};   // (account|underlying|expiry|kind) -> earliest open date
@@ -954,13 +959,13 @@ function computeOpenRisk(live, openLots, today){
 function renderOpenRisk(){
   const tb=document.querySelector('#openrisk-table tbody'); tb.innerHTML='';
   const note=document.getElementById('openrisk-note'); const alertEl=document.getElementById('risk-alert');
-  if(!allLive.length){ tb.innerHTML='<tr><td colspan="6" class="empty">Click “Refresh from SnapTrade” to load live position marks.</td></tr>'; note.textContent=''; alertEl.style.display='none'; return; }
+  if(!allLive.length){ tb.innerHTML='<tr><td colspan="6" class="empty">No open option positions with a price.</td></tr>'; note.textContent=''; alertEl.style.display='none'; return; }
   const allRows=computeOpenRisk(allLive, allOpenLots, todayStr());
   let rows=currentView==='ALL'? allRows : allRows.filter(r=>r.account===currentView);
   rows.forEach(r=>{ const fl=r.flagged?'<span class="tag warn">⚠ &gt;7d &amp; red</span>':'';
     tb.innerHTML+=`<tr class="${r.flagged?'flagged':''}"><td>${esc(r.structure)}</td><td>${esc(r.account)}</td><td>${r.opened||'—'}</td><td>${r.days==null?'—':r.days}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td><td>${fl}</td></tr>`; });
   const nf=rows.filter(r=>r.flagged).length, tot=rows.reduce((s,r)=>s+r.pl,0);
-  note.innerHTML=`${rows.length} open structures · net unrealized <b class="${cls(tot)}">${fmt$(tot)}</b> · <b>${nf}</b> flagged (open &gt;7 days &amp; underwater). Live marks may lag real-time; grouped by underlying/expiry/type.`;
+  note.innerHTML=`${rows.length} open structures · net unrealized <b class="${cls(tot)}">${fmt$(tot)}</b> · <b>${nf}</b> flagged (open &gt;7 days &amp; underwater). Prices may lag real-time; grouped by underlying/expiry/type.`;
   const gf=allRows.filter(r=>r.flagged);
   if(gf.length){ alertEl.style.display='block'; alertEl.innerHTML='⚠ '+gf.length+' open '+(gf.length===1?'structure is':'structures are')+' past 7 days and underwater — '+gf.slice(0,4).map(r=>esc(r.structure)+' ('+r.days+'d, '+fmt$(r.pl)+')').join(' · ')+(gf.length>4?' …':''); }
   else alertEl.style.display='none';
@@ -992,10 +997,15 @@ document.getElementById('m-cancel').addEventListener('click',closeEditor);
 document.getElementById('m-risk-pct').addEventListener('input',function(){ const prem=curEditPrem(); const d=Math.round((+this.value)/100*prem); document.getElementById('m-risk').value = d>0?d:''; updateRiskLbl(); });
 document.getElementById('m-risk').addEventListener('input',function(){ const prem=curEditPrem(); const d=+this.value||0; if(d>0&&prem>0) document.getElementById('m-risk-pct').value=Math.max(10,Math.min(300,Math.round(d/prem*100))); updateRiskLbl(); });
 document.getElementById('m-clear').addEventListener('click',clearEditor);
-document.getElementById('overlay').addEventListener('click',e=>{ if(e.target.id==='overlay') closeEditor(); });
 document.getElementById('journal-next').addEventListener('click',()=>{ const next=viewTrades().slice().sort((a,b)=>b.exit_date.localeCompare(a.exit_date)).find(t=>!isJournaled(t)); if(next) openEditor(next.tradeId); else alert('All trades in view are journaled. 🎉'); });
 function reviewDate(r){ const at=String((r && r.at) || (typeof r==='string' ? r : '')); return at.length>10 ? dayOf(new Date(at)) : at; }
-function ensureReviewed(type){ const r=readReviews(); if(r && !r.some(x=>x && x.type===type && reviewDate(x)===todayStr())){ r.push({type, at:new Date().toISOString()}); saveReviews(r); } }
+let reviewProblem = '';   // why the last review could not be logged
+function ensureReviewed(type){
+  const r=readReviews(); reviewProblem='';
+  if(!r || r.some(x=>x && x.type===type && reviewDate(x)===todayStr())) return;
+  r.push({type, at:new Date().toISOString()});
+  if(!lsSet(RKEY, JSON.stringify(r))) reviewProblem='This browser refused to store the review.';
+}
 function logReview(type){ ensureReviewed(type); renderProgress(); }
 // a deeper review covers the lighter cadences: monthly => weekly + daily; weekly => daily
 function logReviewCascade(type){
@@ -1009,9 +1019,9 @@ document.getElementById('log-daily').addEventListener('click',()=>logReviewCasca
 document.getElementById('log-weekly').addEventListener('click',()=>logReviewCascade('weekly'));
 document.getElementById('log-monthly').addEventListener('click',()=>logReviewCascade('monthly'));
 document.getElementById('export-btn').addEventListener('click',()=>{
-  const rows=[['account','market','structure','side','size','entry_date','exit_date','entry_dte','bars_held','risk','r_multiple','trade_pl','setup','mistakes','emotion','grade','followed_plan','pop','rolled','notes']];
-  for(const t of allTrades){ const x=ann[t.tradeId]||{}; rows.push([t.account,t.market,t.structure,t.side,t.size,t.entry_date,t.exit_date,t.entry_dte,t.bars_held,t.risk==null?'':t.risk.toFixed(2),t.r==null?'':t.r.toFixed(3),t.trade_pl,x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
-  for(const id of unmatchedNotes()){ const x=ann[id]; const [account,market,entry,exit,side,size]=id.split('|'); rows.push([account,market,'note with no matching trade',side,(size||'').split('#')[0],entry,exit,'','','','','',x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
+  const rows=[['account','market','structure','side','size','entry_date','exit_date','entry_dte','bars_held','risk','manual_risk','r_multiple','trade_pl','setup','mistakes','emotion','grade','followed_plan','pop','rolled','notes']];
+  for(const t of allTrades){ const x=ann[t.tradeId]||{}; rows.push([t.account,t.market,t.structure,t.side,t.size,t.entry_date,t.exit_date,t.entry_dte,t.bars_held,t.risk==null?'':t.risk.toFixed(2),x.risk||'',t.r==null?'':t.r.toFixed(3),t.trade_pl,x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
+  for(const id of unmatchedNotes()){ const x=ann[id]; const [account,market,entry,exit,side,size]=id.split('|'); rows.push([account,market,'note with no matching trade',side,(size||'').split('#')[0],entry,exit,'','','',x.risk||'','','',x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
   const csv=rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
   const blob=new Blob([csv],{type:'text/csv'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='options-trade-journal.csv'; a.click(); URL.revokeObjectURL(url);
 });
@@ -1046,21 +1056,22 @@ function extractArray(resp, prop){
   }
   return null;
 }
-// One account's open positions at current prices, or null when the reply cannot replace the
-// prices on screen: it failed, it has no price for a position, or it is empty while the history
-// still shows open lots.
+// One account's open positions at current prices. A position the reply has no price for keeps the
+// row on screen. `old` says some prices are not current. All of them stay when the call fails, or
+// when the reply is empty while the history still shows open lots.
 async function fetchPrices(label, id, openLots){
+  const before=allLive.filter(p=>p.account===label);
   try {
     const arr=extractArray(await window.cowork.callMcpTool('mcp__snaptrade__snaptrade_get_option_positions',{account_id:id}),'option_positions');
-    if(!arr || (!arr.length && openLots.length)) return null;
-    const rows=[];
-    for(const p of arr){ const os=(p.symbol&&p.symbol.option_symbol)||p.option_symbol||{}; if(!os.ticker) continue;
-      if([p.units,p.price,p.average_purchase_price].some(v=>v==null||v===''||isNaN(v))) return null;
+    if(!arr || (!arr.length && openLots.length)) return {rows:before, old:true};
+    const rows=[]; let old=false;
+    for(const p of arr){ const os=(p.symbol&&p.symbol.option_symbol)||p.option_symbol||{}; if(!os.ticker){ old=true; continue; }
+      if([p.units,p.price,p.average_purchase_price].some(v=>v==null||v===''||isNaN(v))){ old=true; rows.push(...before.filter(b=>b.ticker===os.ticker)); continue; }
       const units=+p.units, price=+p.price, avg=+p.average_purchase_price;
       rows.push({account:label, ticker:os.ticker, underlying:(os.underlying_symbol||{}).symbol||'', expiry:os.expiration_date, kind:os.option_type, strike:os.strike_price, units, price, avg, pl:posPL(price,avg,units)});
     }
-    return rows;
-  } catch(e){ console.warn('[positions]',label,e); return null; }
+    return {rows, old};
+  } catch(e){ console.warn('[positions]',label,e); return {rows:before, old:true}; }
 }
 async function refreshFromSnaptrade(){
   const status=document.getElementById('status'); const btn=document.getElementById('refresh-btn');
@@ -1072,17 +1083,19 @@ async function refreshFromSnaptrade(){
       status.textContent='Fetching '+label+'…';
       const resp=await window.cowork.callMcpTool('mcp__snaptrade__snaptrade_get_activities',{account_id:id});
       const parsed=parseActivitiesResponse(resp,label);
-      if(!parsed.activities.length && allTrades.some(t=>t.account===label)) throw new Error('empty history for '+label);
+      if(!parsed.activities.length && [...allTrades,...allOpenLots].some(t=>t.account===label)) throw new Error('empty history for '+label);
       const out=OptionsEngine.buildTrades(parsed.activities,label,{today:todayStr(),year:CONFIG.year});
       merged.push(...out.trades); mergedOpen.push(...out.openPositions); mergedLots.push(...out.openLots);
       status.textContent='Prices '+label+'…';
       const prices=await fetchPrices(label,id,out.openLots);
-      if(!prices) stale.push(label);
-      live.push(...(prices||allLive.filter(p=>p.account===label)));
+      if(prices.old) stale.push(label);
+      live.push(...prices.rows);
     }
+    const fewer=allTrades.length-merged.length;
     allTrades=merged.map(enrich); assignIds(allTrades); allOpen=mergedOpen; allOpenLots=mergedLots; allLive=live; renderAll();
     status.innerHTML= stale.length
-      ? '<span class="err">●</span> Trades refreshed '+esc(new Date().toLocaleString())+', but prices are old for '+esc(stale.join(', '))
+      ? '<span class="err">●</span> Trades refreshed '+esc(new Date().toLocaleString())+', but some prices are old for '+esc(stale.join(', '))
+      : fewer>0 ? '<span class="err">●</span> Refreshed '+esc(new Date().toLocaleString())+', but with '+fewer+' fewer closed trades than before'
       : '<span class="ok">●</span> Live — refreshed '+esc(new Date().toLocaleString());
   }catch(err){ console.error('[refresh]',err); status.innerHTML='<span class="err">●</span> Refresh failed, so the trades from before are still shown ('+esc(err.message||'error')+')'; }
   finally{ btn.disabled=false; }

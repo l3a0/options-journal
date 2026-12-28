@@ -21,22 +21,31 @@ from options_journal.build import CONFIG
 from options_journal.sample import CONFIG as SAMPLE
 from options_journal.sample import SYMBOLS
 
-DAY = r"(?:\d{4}-\d\d-\d\d|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?|[A-Z][a-z]{2,8}\s+\d{1,2})"
+DAY = (
+    r"(?:\d{4}-\d\d-\d\d|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?|\d{1,2}\s?[A-Za-z]{3}\s?'?\d{2,4}"
+    r"|[A-Z][A-Za-z]{2,8}\s+\d{1,2}(?:,?\s+(?:'\d{2}|\d{4})(?=\s))?)"
+)
 KIND = r"(?:calls?|puts?|CALLS?|PUTS?|Calls?|Puts?)\b"
 STRIKE = r"\$?\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?"
-# An option on a symbol the sample does not use, as the broker, this project or a person writes
-# one. `\s` rather than a space, because prose wraps.
+# An option on a symbol the sample does not use, as a broker, this project or a person writes
+# one. `\s` rather than a space, because prose wraps. thinkorswim puts the contract's 100 shares
+# ahead of the date.
 CONTRACTS = (
-    re.compile(r"\b([A-Z]{1,6})\s*\d{6}[CP]\d+\b"),
-    re.compile(rf"\b([A-Z]{{1,6}})\s+(?:{DAY}\s+)?{STRIKE}(?:[CPcp]\b|\s*{KIND}|\s+[CP]\b)"),
+    re.compile(r"\b([A-Z][A-Z0-9]{0,5})\s*\d{6}[CP]\d+\b"),
+    re.compile(
+        rf"\b([A-Z]{{1,6}})\s+(?:100\s+(?:\(\w+\)\s+)?)?(?:{DAY}\s+)?"
+        rf"{STRIKE}(?:[CPcp]\b|\s*{KIND}|\s+[CP]\b)"
+    ),
     re.compile(rf"\b([A-Z]{{1,6}})\s+{DAY}\s+(?:[CP]\b|{KIND})"),
-    re.compile(r"""["'](?:underlying|symbol)["']\s*:\s*["']([A-Z]{1,6})["']"""),
+    re.compile(r"""\b(?:underlying|symbol|market)["']?\s*[:=]\s*["']([A-Z]{1,6})\b"""),
 )
 SHAPES = {
     "an account id": re.compile(
         r"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I
     ),
-    "a path on someone's machine": re.compile(r"(?<![\w.])/(?:Users|home|sessions)/[\w.-]+"),
+    "a path on someone's machine": re.compile(
+        r"(?:(?<![\w./])|(?<=file://))(?:/[\w.-]+)*/(?:Users|home|sessions)/[\w.-]+"
+    ),
     "an AWS key": re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     "an AWS account number": re.compile(r"\barn:aws[\w-]*:[\w-]*:[\w-]*:\d{12}\b"),
 }
@@ -60,18 +69,24 @@ def leaks_in(text, private_words=()):
     ]
     found += [(m.start(), what) for what, p in SHAPES.items() for m in p.finditer(text)]
     for word in private_words:
-        spaced = r"\s+".join(map(re.escape, word.split()))
-        pattern = re.compile(rf"(?<!\w){spaced}(?!\w)", re.I)
+        # An underscore joins words in code and file names, so it does not hide a name.
+        parts = r"[\s_-]*".join(map(re.escape, re.split(r"[\s_-]+", word)))
+        pattern = re.compile(rf"(?<![^\W_]){parts}(?![^\W_])", re.I)
         found += [(m.start(), "an account name or id") for m in pattern.finditer(text)]
     lines = {(text.count("\n", 0, at) + 1, what) for at, what in found}
     return [f"line {line}: {what}" for line, what in sorted(lines)]
 
 
+def name_leaks(name, private_words=()):
+    """Whether a file's, branch's or tag's name looks private, with its separators as spaces."""
+    return any(leaks_in(n, private_words) for n in (name, re.sub(r"[-_/.]", " ", name)))
+
+
 def check_file(path, content, private_words=()):
+    if name_leaks(path, private_words):
+        return ["a file's name looks private"]
     if not FILES.fullmatch(path):
         return [f"{path}: this kind of file can hold trades, see FILES in leaks.py"]
-    if leaks_in(path, private_words):
-        return ["a file's name looks private"]
     try:
         text = content.decode("utf-8")
     except UnicodeDecodeError:
@@ -86,33 +101,36 @@ def private_words(config):
     return words - {a[field] for a in SAMPLE["accounts"] for field in ("id", "label")}
 
 
-def check_push(updates, words, *, remote=None, repo="."):
-    """Everything the push would publish that `remote` does not have yet.
+def check_push(updates, words, *, url, repo="."):
+    """Everything the push would publish that the repository at `url` does not have yet.
 
     `updates` are the lines git gives the hook: local ref, local commit, remote ref, remote
-    commit. A push to an address with no name counts nothing as published.
+    commit. The remote is asked what it has, because this clone's record of it can be older than
+    a cleanup there, or be about another address.
     """
 
-    def git(*args):
-        return subprocess.run(["git", "-C", repo, *args], capture_output=True, check=True).stdout
+    def git(*args, **more):
+        ran = subprocess.run(["git", "-C", repo, *args], capture_output=True, check=True, **more)
+        return ran.stdout
 
     def text(*args):
         return git(*args).decode("utf-8", "replace")
 
-    # For an address in place of a name this matches nothing, so every commit is read.
-    published = ["--not", f"--remotes={remote}"]
+    theirs = "".join(line.split()[0] + "\n" for line in text("ls-remote", url).splitlines())
+    known = git("cat-file", "--batch-check=%(objectname)", input=theirs.encode()).decode()
+    published = [f"^{line}" for line in known.splitlines() if not line.endswith("missing")]
     found, checked = [], set()
     for update in updates:
         _, local, remote_ref, _ = update.rsplit(" ", 3)
         if not local.strip("0"):  # the push deletes a branch
             continue
-        if leaks_in(re.sub(r"[-_/]", " ", remote_ref), words) or leaks_in(remote_ref, words):
+        if name_leaks(remote_ref, words):
             found.append("the name of a branch or tag looks private")
         while text("cat-file", "-t", local).strip() == "tag":
             found += [
                 f"tag message {leak}" for leak in leaks_in(text("cat-file", "-p", local), words)
             ]
-            local = text("rev-parse", f"{local}^{{}}").strip()
+            local = text("cat-file", "-p", local).split()[1]  # what this one tag points at
         if text("cat-file", "-t", local).strip() != "commit":
             found.append(f"{local[:9]} is not a commit, so it cannot be checked")
             continue
@@ -132,8 +150,8 @@ def check_push(updates, words, *, remote=None, repo="."):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check what a push would publish.")
-    parser.add_argument("remote", nargs="?", help="the remote's name, which git gives the hook")
-    parser.add_argument("url", nargs="?", help="the remote's address, which is not used")
+    parser.add_argument("remote", nargs="?", help="the remote's name, which is not used")
+    parser.add_argument("url", nargs="?", help="the remote's address, which git gives the hook")
     parser.add_argument("--text", action="store_true", help="check the text on standard input")
     parser.add_argument("--config", type=Path, default=CONFIG)
     args = parser.parse_args(argv)
@@ -146,7 +164,10 @@ def main(argv=None):
     if args.text:
         found = leaks_in(given, words)
     else:
-        found = check_push(given.splitlines(), words, remote=args.remote)
+        try:
+            found = check_push(given.splitlines(), words, url=args.url)
+        except subprocess.CalledProcessError as error:
+            sys.exit(f"Stopped, because git could not say what is public: {error.stderr.decode()}")
     if found:
         sys.exit("Stopped, because this would publish:\n  " + "\n  ".join(found))
 

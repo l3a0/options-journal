@@ -53,7 +53,23 @@ def test_no_file_holds_private_data():
         "AKIA" + "ABCDEFGHIJKLMNOP",
         "ASIA" + "ABCDEFGHIJKLMNOP",
         "arn:aws:iam::" + "123456789012:role/x",
+        "/System/Volumes/Data/Users" + "/someone/trades",
+        "file:///Users" + "/someone/trades",
+        f"{REAL}1 270115C00200000",
+        f"SOLD -2 {REAL} 100 15 JAN 27 250 CALL @3.10",
+        f"{REAL} 100 (Weeklys) 15 JAN 27 250 PUT",
+        f"{REAL} Jan 15 2027 250 Call",
+        f"{REAL} Jan 15, 2027 $250 Call",
+        f"{REAL} APR 17 '26 $220 Put",
+        f"{REAL} 17APR26 220 P",
+        f"{{ underlying: '{REAL}', strike: 220 }}",
+        f"leg(symbol='{REAL}', strike=220)",
+        f"market: '{REAL} 90/95'",
         "sold in My Broker today",
+        "my_broker_total = 1",
+        "the my-broker side",
+        "MyBroker",
+        "saved as QX-7_activities",
         "sold in my\nbroker today",
         "account QX-7",
     ],
@@ -108,6 +124,7 @@ class Repo:
     def __init__(self, folder):
         self.folder = folder / "work"
         self.config = settings(folder)
+        self.public = folder / "public"
         subprocess.run(["git", "init", "-q", "--bare", folder / "public"], check=True)
         subprocess.run(["git", "init", "-q", "-b", "main", self.folder], check=True)
         self.git("remote", "add", "public", str(folder / "public"))
@@ -130,13 +147,21 @@ class Repo:
         self.git("commit", "-q", "-m", message)
 
     def check(self, *refs, remote="public"):
-        """Run the check the way the hook does, on these refs. Returns what it refused."""
+        """Run the check the way the hook does. Returns what it refused.
+
+        A ref is pushed under its own name, or `local:remote` as git writes it. An empty local
+        part deletes the remote one.
+        """
         lines = []
         for ref in refs or ["refs/heads/main"]:
-            local = self.git("rev-parse", ref).stdout.strip()
-            lines.append(f"{ref} {local} {ref} {'0' * 40}")
+            local, _, target = ref.partition(":")
+            commit = self.git("rev-parse", local).stdout.strip() if local else "0" * 40
+            lines.append(f"{local or '(delete)'} {commit} {target or local} {'0' * 40}")
         ran = subprocess.run(
-            [sys.executable, "-m", "options_journal.leaks", remote, "url", "--config", self.config],
+            [
+                *(sys.executable, "-m", "options_journal.leaks"),
+                *("name", self.folder.parent / remote, "--config", self.config),
+            ],
             cwd=self.folder,
             input="\n".join(lines),
             capture_output=True,
@@ -147,7 +172,8 @@ class Repo:
 
 
 @pytest.fixture
-def repo(tmp_path):
+def repo(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # so a signing key or a hook stays out
     return Repo(tmp_path)
 
 
@@ -156,9 +182,11 @@ def test_a_clean_push_passes(repo):
     assert repo.check() == ""
 
 
-@pytest.mark.parametrize("leak", [f"{REAL} 220P", "My Broker", "QX-7"])
+@pytest.mark.parametrize("leak", [f"{REAL} 220P", f"{REAL}-220P", "My Broker", "test_my_broker"])
 @pytest.mark.parametrize("where", ["message", "text", "name"])
 def test_a_leak_anywhere_in_a_commit_stops_the_push(repo, leak, where):
+    if leak == f"{REAL}-220P" and where != "name":
+        return  # a dash between the parts is how a file is named, not how a trade is written
     place = {"message": f"add {leak}"} if where == "message" else {"message": "add"}
     if where == "text":
         place |= {"name": "new.md", "text": leak}
@@ -169,15 +197,37 @@ def test_a_leak_anywhere_in_a_commit_stops_the_push(repo, leak, where):
 
 
 def test_a_private_name_as_a_commit_author_stops_the_push(repo):
-    repo.git("commit", "-q", "--allow-empty", "-m", "add", "--author=My Broker <t@example.com>")
+    author = "--author=My Broker <t@example.com>"
+    repo.git("commit", "-q", "--allow-empty", "-m", "add", author)
     assert "message line" in repo.check()
 
 
-def test_a_push_to_an_address_reads_every_commit(repo):
+def test_a_private_name_as_a_committer_stops_the_push(repo):
+    author = "--author=t <t@example.com>"
+    who = os.environ | {"GIT_COMMITTER_NAME": "My Broker"}
+    repo.git("commit", "-q", "--allow-empty", "-m", "add", author, env=who)
+    assert "message line" in repo.check()
+
+
+def test_without_the_settings_the_shapes_are_still_checked_and_it_says_so(repo):
+    repo.config.unlink()
+    repo.commit("add", text=f"{REAL} 220P")
+    said = repo.check()
+    assert "real account names go unchecked" in said
+    assert "Stopped" in said
+
+
+def test_a_leak_cleaned_off_the_remote_is_not_let_back(repo):
     repo.commit("add", text=f"{REAL} 220P")
     repo.git("push", "-q", "public", "main")
     assert repo.check() == ""
-    assert "Stopped" in repo.check(remote="https://example.com/x.git")
+    # Someone else puts the branch back, and this clone still remembers the leak as public.
+    subprocess.run(["git", "update-ref", "refs/heads/main", "main~1"], cwd=repo.public, check=True)
+    assert "Stopped" in repo.check()
+
+
+def test_a_remote_that_does_not_answer_stops_the_push(repo):
+    assert "could not say what is public" in repo.check(remote="gone")
 
 
 def test_a_leak_a_later_commit_removes_still_stops_the_push(repo):
@@ -201,8 +251,21 @@ def test_a_leak_typed_into_a_merge_stops_the_push(repo):
 def test_every_ref_in_a_push_is_read(repo):
     repo.git("tag", "-a", "v1", "-m", f"closed {REAL} 220P")
     assert "tag message" in repo.check("refs/heads/main", "refs/tags/v1")
-    repo.git("branch", "fix-QX-7")
-    assert "name of a branch" in repo.check("refs/heads/fix-QX-7")
+    # A tag can point at another tag, and each has its own message.
+    repo.git("tag", "-a", "v2", "-m", "fine", "v1")
+    assert "tag message" in repo.check("refs/tags/v2")
+
+
+@pytest.mark.parametrize("name", ["fix-QX-7", "fix/my-broker", f"fix/{REAL}-220P"])
+def test_the_public_name_of_a_branch_is_read(repo, name):
+    assert "name of a branch" in repo.check(f"refs/heads/main:refs/heads/{name}")
+    assert "name of a branch" in repo.check(":refs/heads/old", f"refs/heads/main:refs/heads/{name}")
+
+
+def test_a_tag_on_a_file_is_refused_because_no_commit_holds_it(repo):
+    blob = repo.git("rev-parse", "main:notes.md").stdout.strip()
+    repo.git("tag", "file", blob)
+    assert "is not a commit" in repo.check("refs/tags/file")
 
 
 def test_a_commit_on_another_remote_is_not_yet_public(repo, tmp_path):

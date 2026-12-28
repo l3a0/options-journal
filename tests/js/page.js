@@ -16,14 +16,19 @@ function element(id) {
   const children = {};
   const classes = new Set();
   const heard = {};
+  let inner = '';
   return {
-    id, className: '', innerHTML: '', textContent: '', value: '', dataset: {}, style: {}, added: [],
+    id, textContent: '', value: '', dataset: {}, style: {}, added: [],
+    get innerHTML() { return inner; },
+    set innerHTML(html) { inner = html; this.added = []; },
+    get className() { return [...classes].join(' '); },
+    set className(names) { classes.clear(); names.split(' ').filter(Boolean).forEach((c) => classes.add(c)); },
     classList: {
       add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
       toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c)),
     },
     addEventListener(kind, act) { heard[kind] = act; },
-    fire(kind) { heard[kind].call(this, { target: this }); },
+    fire(kind) { (heard[kind] || this[`on${kind}`]).call(this, { target: this }); },
     removeChild() {}, remove() {}, setAttribute() {}, click() {},
     getAttribute: () => null, getContext: () => ({}),
     appendChild(child) { this.added.push(child); },
@@ -32,20 +37,28 @@ function element(id) {
   };
 }
 
-function openPage(file, { storage = {}, kept = { ...storage }, cowork, now = '2026-12-18T15:00:00Z', full = false } = {}) {
+function openPage(file, { storage = {}, kept = { ...storage }, cowork, now = '2026-12-18T14:00:00Z', full = false, off = false } = {}) {
   const html = fs.readFileSync(file, 'utf8');
   const data = (id) => html.split(`id="${id}">`)[1].split('</script>')[0];
   const nodes = {};
-  const picked = {};   // what a test says is chosen, such as the grade button that is on
   const at = (selector) => {
     const id = /^#([\w-]+)/.exec(selector)[1];
     if (!html.includes(`id="${id}"`)) return null;
-    if (/\.on$/.test(selector)) return picked[selector] ?? null;
+    if (/\.on$/.test(selector)) return all(selector)[0] ?? null;
     return (nodes[selector] ??= element(selector));
   };
   const all = (selector) => {
     if (selector === '#tabs .tab') return [at('#tab-all'), ...at('#tabs').added];
-    return picked[selector] ?? [];
+    // The editor's buttons, read from the page, and the chips it adds itself.
+    const [, id, kind, on] = /^#([\w-]+) (button|\.chip)(\.on)?$/.exec(selector) || [];
+    if (!id) return [];
+    const found = kind === '.chip' ? at(`#${id}`).added : (nodes[`${id} buttons`] ??= buttons(id));
+    return found.filter((node) => !on || node.classList.contains('on'));
+  };
+  const buttons = (id) => {
+    const markup = html.split(`id="${id}">`)[1].split('</div>')[0];
+    return [...markup.matchAll(/<button data-(\w)="(\w+)"/g)].map(([, key, value]) => (
+      Object.assign(element(value), { dataset: { [key]: value } })));
   };
   for (const id of ['seed-data', 'journal-config']) at(`#${id}`).textContent = data(id);
   const listeners = {};
@@ -58,8 +71,8 @@ function openPage(file, { storage = {}, kept = { ...storage }, cowork, now = '20
     Blob: class { constructor(parts) { window.exported = parts.join(''); } },
     URL: { createObjectURL: () => '', revokeObjectURL() {} },
     localStorage: {
-      getItem: (k) => kept[k] ?? null,
-      setItem: (k, v) => { if (full) throw new Error('storage is full'); kept[k] = String(v); },
+      getItem: (k) => { if (off) throw new Error('storage is off'); return kept[k] ?? null; },
+      setItem: (k, v) => { if (full || off) throw new Error('storage is full'); kept[k] = String(v); },
     },
     addEventListener(kind, act) { listeners[kind] = act; },
     Date: clock(Date.parse(now)), console: { log() {}, warn() {}, error() {} }, cowork,
@@ -72,7 +85,7 @@ function openPage(file, { storage = {}, kept = { ...storage }, cowork, now = '20
   const text = (selector) => (at(selector).innerHTML || at(selector).textContent)
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   return {
-    window, kept, picked, text,
+    window, kept, text, all,
     seed: JSON.parse(data('seed-data')),
     config: JSON.parse(data('journal-config')),
     run: (code) => vm.runInContext(code, window),

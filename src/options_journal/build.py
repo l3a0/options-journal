@@ -44,9 +44,9 @@ def read_config(path):
 
 
 def read_activities(folder, accounts):
-    """Each account's activities by label, from its newest saved reply."""
+    """Each account's activities by label, from its newest saved reply, and those replies' paths."""
     ids = {a["id"]: a["label"] for a in accounts}
-    found = {}
+    found, used = {}, {}
     for path in sorted(folder.glob("*"), key=lambda p: p.stat().st_mtime):
         if path.suffix not in (".json", ".txt"):
             continue
@@ -54,12 +54,13 @@ def read_activities(folder, accounts):
         if not isinstance(reply, dict) or not isinstance(reply.get("activities"), list):
             raise BuildError(f"{path}: not a saved snaptrade_get_activities reply")
         if reply.get("account_id") in ids:
-            found[ids[reply["account_id"]]] = reply["activities"]
+            label = ids[reply["account_id"]]
+            found[label], used[label] = reply["activities"], path
     # Accounts are named by their place in the settings file, because their names are private.
     missing = [str(n) for n, label in enumerate(ids.values(), 1) if label not in found]
     if missing:
         raise BuildError(f"no saved activities for account {', '.join(missing)} in the settings")
-    return {label: found[label] for label in ids.values()}
+    return {label: found[label] for label in ids.values()}, list(used.values())
 
 
 def read_positions(path, accounts):
@@ -104,8 +105,8 @@ def price_positions(rows, labels, path):
     return live
 
 
-def make_snapshot(activities, live, *, today, year):
-    """The trades the page shows before its first refresh."""
+def make_snapshot(activities, live, *, today, year, saved):
+    """The trades the page shows before its first refresh. `saved` is the day its data is from."""
     accounts = []
     for number, (label, rows) in enumerate(activities.items(), 1):
         try:
@@ -128,7 +129,7 @@ def make_snapshot(activities, live, *, today, year):
         "open_positions": [p for a in accounts for p in a["open_positions"]],
         "open_lots": lots,
         "live": live,
-        "snapshot_asof": today,
+        "snapshot_asof": saved,
     }
 
 
@@ -193,15 +194,20 @@ def main(argv=None):
             from options_journal import sample
 
             config, activities, live = sample.CONFIG, sample.activities(), sample.live()
-            today = sample.TODAY
+            today = saved = sample.TODAY
             out = args.out or Path("build/sample.html")
         else:
             config = read_config(args.config)
-            activities = read_activities(args.data / "activities", config["accounts"])
+            activities, used = read_activities(args.data / "activities", config["accounts"])
             live = read_positions(args.data / "positions.json", config["accounts"])
             today = args.today.isoformat()
+            # The page is only as fresh as the oldest file it was built from.
+            oldest = min(p.stat().st_mtime for p in [*used, args.data / "positions.json"])
+            saved = date.fromtimestamp(oldest).isoformat()
             out = args.out or args.data / "build/journal.html"
-        page = render(config, make_snapshot(activities, live, today=today, year=config["year"]))
+        page = render(
+            config, make_snapshot(activities, live, today=today, year=config["year"], saved=saved)
+        )
     except BuildError as error:
         sys.exit(f"options-journal: {error}")
     out.parent.mkdir(parents=True, exist_ok=True)

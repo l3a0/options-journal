@@ -81,13 +81,20 @@ test('the figures match five trades worked by hand', () => {
 });
 
 test('year to date starts again in January', () => {
-  const page = openPage(PAGE, { now: '2027-01-08T15:00:00Z' });
+  const page = openPage(PAGE, { now: '2027-01-08T14:00:00Z' });
   assert.equal(page.kpi('kpi-ytd'), '$0.00');
   assert.equal(page.rows('journal-table'), page.seed.trades.length);
 });
 
+test('the calendar shows every trading day', () => {
+  const page = openPage(PAGE);
+  const days = new Set(page.seed.trades.map((t) => t.exit_date));
+  for (const day of days) assert.ok(page.html('#calendar').includes(`title="${day}: `), day);
+});
+
 test('the day changes at local midnight', () => {
-  const page = openPage(PAGE, { now: '2027-01-01T03:00:00Z' });
+  const now = process.env.TZ === 'Asia/Tokyo' ? '2026-12-30T20:00:00Z' : '2027-01-01T03:00:00Z';
+  const page = openPage(PAGE, { now });
   assert.equal(page.run('todayStr()'), '2026-12-31');
   assert.notEqual(page.kpi('kpi-ytd'), '$0.00');
 });
@@ -99,8 +106,8 @@ test('account names come from the settings', () => {
   for (const label of labels) assert.ok(page.node('#subtitle').textContent.includes(label));
 });
 
-test('text from the broker, the settings and the notes cannot become part of the page', () => {
-  const bad = '<img src=x onerror=alert(1)>';
+test('text from the broker, the settings and the notes cannot become part of the page', async () => {
+  const bad = `"'><img src=x onerror=alert(1)>`;
   const page = openPage(PAGE);
   page.run(`allTrades=allTrades.slice(0,2).map(t=>({...t, market:${JSON.stringify(bad)},
       underlying:${JSON.stringify(bad)}, structure:${JSON.stringify(bad)}, account:${JSON.stringify(bad)},
@@ -108,7 +115,7 @@ test('text from the broker, the settings and the notes cannot become part of the
     allOpen=[{...allOpen[0], description:${JSON.stringify(bad)}, spread_type:${JSON.stringify(bad)}}];
     allLive=[{...allLive[0], underlying:${JSON.stringify(bad)}, account:${JSON.stringify(bad)}, pl:-9}];
     allOpenLots=[{...allOpenLots[0], ...allLive[0], date:'2026-11-01'}];
-    ACCOUNTS[${JSON.stringify(bad)}]='x'; assignIds(allTrades);
+    ACCOUNTS[${JSON.stringify(bad)}]='x'; ACCOUNT_COLORS[${JSON.stringify(bad)}]=${JSON.stringify(bad)}; assignIds(allTrades);
     ann={[allTrades[0].tradeId]:{setup:${JSON.stringify(bad)},grade:${JSON.stringify(bad)},
       mistakes:[${JSON.stringify(bad)}],emotion:${JSON.stringify(bad)}}}; renderAll()`);
   const drawn = ['#journal-table tbody', '#open-table tbody', '#openrisk-table tbody', '#risk-alert',
@@ -117,9 +124,19 @@ test('text from the broker, the settings and the notes cannot become part of the
     '#report-header', '#chart-legend', '#f-struct'];
   for (const place of drawn) {
     assert.ok(page.node(place), `${place} is not on the page`);
-    assert.doesNotMatch(page.html(place), /<img/, place);
+    assert.doesNotMatch(page.html(place), /<img|"'/, place);
   }
   assert.match(page.html('#journal-table tbody'), /&#60;img/);
+  page.run('allTrades=[]; allOpenLots=[]');
+  for (const broken of ['mcp__snaptrade__snaptrade_get_option_positions', 'mcp__snaptrade__snaptrade_get_activities']) {
+    page.window.cowork = { callMcpTool: async (name) => {
+      if (name === broken) throw new Error(bad);
+      return wrap({ activities: [], option_positions: [] });
+    } };
+    await page.run('refreshFromSnaptrade()');
+    assert.match(page.html('#status'), /&#60;img/);
+    assert.doesNotMatch(page.html('#status'), /<img/);
+  }
 });
 
 // A note is stored under this key. If the key's parts change, every note already written stops
@@ -140,13 +157,13 @@ test('saving a note keeps every other note, and clearing removes only its own', 
   page.node('#m-emo').value = '7';
   page.node('#m-pop').value = '65';
   page.node('#m-risk').value = '120';
-  page.picked['#m-mistakes .chip.on'] = [{ textContent: 'FOMO' }];
-  page.picked['#m-grade button.on'] = { dataset: { g: 'B' } };
-  page.picked['#m-plan button.on'] = { dataset: { p: 'no' } };
-  page.node('#m-rolled').dataset.on = '1';
+  page.all('#m-mistakes .chip').find((chip) => chip.textContent === 'FOMO').fire('click');
+  page.all('#m-grade button').find((b) => b.dataset.g === 'B').fire('click');
+  page.all('#m-plan button').find((b) => b.dataset.p === 'no').fire('click');
+  page.node('#m-rolled').fire('click');
   page.node('#m-save').fire('click');
   const wrote = { setup: 'Calendar', notes: 'closed early', mistakes: ['FOMO'], grade: 'B', plan: 'no',
-    emotion: 7, pop: 65, risk: 120, rolled: true, ts: Date.parse('2026-12-18T15:00:00Z') };
+    emotion: 7, pop: 65, risk: 120, rolled: true, ts: Date.parse('2026-12-18T14:00:00Z') };
   assert.deepEqual(saved(page), { [KEY]: NOTE, [OTHER]: wrote });
   page.run(`openEditor(${JSON.stringify(KEY)})`);
   assert.equal(page.node('#m-notes').value, 'x');
@@ -157,6 +174,15 @@ test('saving a note keeps every other note, and clearing removes only its own', 
   assert.deepEqual(saved(page), { [KEY]: NOTE });
 });
 
+test('opening a note and saving it untouched changes nothing in it', () => {
+  const full = { ...NOTE, mistakes: ['Oversized', 'FOMO'], rolled: true };
+  const page = openPage(PAGE, { storage: withNotes({ [KEY]: full }) });
+  page.run(`openEditor(${JSON.stringify(OTHER)})`); // so that nothing is left over from a blank form
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  page.node('#m-save').fire('click');
+  assert.deepEqual({ ...saved(page)[KEY], ts: 0 }, { ...full, emotion: 2, ts: 0 });
+});
+
 test('a second window does not undo the first window\'s notes', () => {
   const kept = {};
   const [first, second] = [openPage(PAGE, { kept }), openPage(PAGE, { kept })];
@@ -165,6 +191,38 @@ test('a second window does not undo the first window\'s notes', () => {
   assert.deepEqual(Object.values(saved(second)).map((n) => n.notes), ['from the first', 'from the second']);
   first.tell('storage', { key: NOTES });
   assert.match(first.node('#prog-pct').textContent, /^2 \//);
+});
+
+for (const act of ['#m-save', '#m-clear']) {
+  test(`a note another window changed is not undone by ${act}`, () => {
+    const kept = {};
+    const [first, second] = [openPage(PAGE, { kept }), openPage(PAGE, { kept })];
+    first.run(`openEditor(${JSON.stringify(KEY)})`);
+    write(second, KEY, 'the longer one');
+    first.tell('storage', { key: NOTES });
+    first.node('#m-notes').value = 'short';
+    first.node(act).fire('click');
+    assert.equal(saved(first)[KEY].notes, 'the longer one');
+    assert.match(first.node('#m-error').textContent, /Another window/);
+    assert.equal(first.node('#m-notes').value, 'short');
+    write(first, KEY, 'after reading it');
+    assert.equal(saved(first)[KEY].notes, 'after reading it');
+  });
+}
+
+test('with storage switched off the page says so', () => {
+  const page = openPage(PAGE, { off: true });
+  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+  assert.match(page.node('#notes-alert').textContent, /notes .* cannot be read.*review log .* cannot be read/);
+  write(page, KEY, 'x');
+  assert.match(page.node('#m-error').textContent, /cannot be read/);
+});
+
+test('a review the browser refuses to store says so', () => {
+  const page = openPage(PAGE, { full: true });
+  page.run("logReviewCascade('daily')");
+  assert.match(page.node('#notes-alert').textContent, /refused to store the review/);
+  assert.equal(page.node('#last-review').textContent, 'never');
 });
 
 for (const broken of ['{"half":', '[]', 'null', '7']) {
@@ -190,20 +248,20 @@ test('a note whose trade is gone is counted and exported', () => {
   const lost = 'Account A|DEMO  261120P00200000|2026-10-01|2026-10-09|Short|1#0';
   const older = 'Account A|DEMO  250620P00200000|2025-06-01|2025-06-09|Short|1#0';
   const page = openPage(PAGE, {
-    storage: withNotes({ [KEY]: NOTE, [lost]: { notes: 'where did it go' }, [older]: { notes: 'last year' } }),
+    storage: withNotes({ [KEY]: NOTE, [lost]: { notes: 'where did it go', risk: 777 }, [older]: { notes: 'last year' } }),
   });
   assert.match(page.node('#notes-alert').textContent, /^1 note matches no trade/);
   page.node('#export-btn').fire('click');
-  for (const words of ['where did it go', 'last year', '"Oversized"']) assert.ok(page.window.exported.includes(words));
+  for (const words of ['where did it go', 'last year', '"Oversized"', '"777"', '"330"']) assert.ok(page.window.exported.includes(words));
   assert.equal(page.window.exported.split('\n').length, 1 + page.seed.trades.length + 2);
 });
 
 test('two trades with the same details get different keys', () => {
   const page = openPage(PAGE);
-  const keys = page.run(`(() => { const t = { account: 'A', market: 'M', entry_date: 'd',
+  const keys = page.run(`(() => { const t = { account: 'A', market: 'DEMO', entry_date: 'd',
     exit_date: 'e', side: 'Long', size: 1 }; const two = [{ ...t }, { ...t }]; assignIds(two);
     return two.map((x) => x.tradeId).join(); })()`);
-  assert.equal(keys, 'A|M|d|e|Long|1#0,A|M|d|e|Long|1#1');
+  assert.equal(keys, 'A|DEMO|d|e|Long|1#0,A|DEMO|d|e|Long|1#1');
 });
 
 test('one R is half the entry premium until the slider or a trade says otherwise', () => {
@@ -224,8 +282,9 @@ test('a review is logged once a day, and a monthly one covers the shorter ones',
   assert.equal(page.node('#last-review').textContent, '2026-12-18');
 });
 
-test('an evening review counts for that day, and an unreadable log is left alone', () => {
-  const page = openPage(PAGE, { now: '2026-12-18T03:00:00Z' });
+test('a review counts for the local day, and an unreadable log is left alone', () => {
+  const now = process.env.TZ === 'Asia/Tokyo' ? '2026-12-16T20:00:00Z' : '2026-12-18T03:00:00Z';
+  const page = openPage(PAGE, { now });
   write(page, KEY, 'late');
   assert.equal(page.node('#last-review').textContent, '2026-12-17');
   assert.equal(page.node('#review-streak').textContent, '1 day(s)');
@@ -255,7 +314,7 @@ test('outside the desktop app the page says it cannot refresh', () => {
 });
 
 // The second clock is in the next year, when the settings still ask for trades since 2026.
-for (const now of ['2026-12-18T15:00:00Z', '2027-01-04T15:00:00Z']) {
+for (const now of ['2026-12-18T14:00:00Z', '2027-01-04T14:00:00Z']) {
   test(`refreshing with the same history changes nothing, on ${now.slice(0, 10)}`, async () => {
     const page = openPage(PAGE, { now, storage: withNotes({ [KEY]: NOTE }) });
     // Python rounds a price's profit to the cent and the browser does not, so both are rounded here.
@@ -282,23 +341,73 @@ test('refreshing replaces prices', async () => {
 
 const failures = {
   'the call fails': () => { throw new Error('timeout'); },
+  'an error comes back': () => ({ error: 'denied' }),
   'no positions arrive': (reply) => ({ ...reply, option_positions: [] }),
-  'a price is missing': (reply) => { reply.option_positions[0].price = null; return reply; },
 };
 for (const [what, spoil] of Object.entries(failures)) {
   test(`old prices stay and are called old when ${what}`, async () => {
     const page = openPage(PAGE);
-    const before = page.get('allLive');
-    await refresh(page, (reply, kind) => (
-      kind === 'option_positions' && reply.option_positions.length ? spoil(reply) : reply));
+    page.run("allLive.push({ ...allLive[0], account: 'Account B' })");
+    const [mine, theirs] = ['Account A', 'Account B'].map((a) => page.get('allLive').filter((p) => p.account === a));
+    let first = true; // Account A is asked first
+    await refresh(page, (reply, kind) => {
+      if (kind !== 'option_positions') return reply;
+      if (first) { first = false; return spoil(reply); }
+      return { ...reply, option_positions: [] };
+    });
+    const before = mine;
+    assert.equal(theirs.length, 1);
     assert.deepEqual(page.get('allLive'), before);
-    assert.match(page.text('#status'), /prices are old for Account A/);
+    assert.match(page.text('#status'), /some prices are old for Account A/);
     assert.doesNotMatch(page.text('#status'), /Live/);
   });
 }
 
+test('a position with no price keeps its old one, and the others move', async () => {
+  const page = openPage(PAGE);
+  const before = page.get('allLive');
+  await refresh(page, (reply) => {
+    (reply.option_positions || []).forEach((p, i) => { p.price = i ? p.price + 1 : null; });
+    return reply;
+  });
+  const after = page.get('allLive');
+  assert.deepEqual(after[0], before[0]);
+  assert.deepEqual(after.slice(1).map((p) => p.price), before.slice(1).map((p) => p.price + 1));
+  assert.match(page.text('#status'), /some prices are old for Account A/);
+});
+
+test('a position with no name is left out and not called live', async () => {
+  const page = openPage(PAGE);
+  await refresh(page, (reply) => {
+    if (reply.option_positions?.length) delete reply.option_positions[0].symbol.option_symbol.ticker;
+    return reply;
+  });
+  assert.equal(page.get('allLive').length, 6);
+  assert.match(page.text('#status'), /some prices are old for Account A/);
+});
+
+test('an empty history does not clear an account that only has open positions', async () => {
+  const page = openPage(PAGE);
+  page.run('allTrades=[]');
+  await refresh(page, (reply) => ({ ...reply, activities: [] }));
+  assert.match(page.text('#status'), /Refresh failed/);
+  assert.equal(page.rows('open-table'), 4);
+});
+
+test('a history that lost trades is not called live', async () => {
+  const page = openPage(PAGE);
+  await refresh(page, (reply) => (reply.activities ? { ...reply, activities: reply.activities.slice(0, 90) } : reply));
+  assert.match(page.text('#status'), /but with \d+ fewer closed trades than before/);
+});
+
 test('a failed or empty history says so and keeps the trades on screen', async () => {
-  const breaks = [() => { throw new Error('offline'); }, (reply) => ({ ...reply, activities: [] })];
+  let histories = 0;
+  const breaks = [
+    () => { throw new Error('offline'); },
+    (reply) => ({ ...reply, activities: [] }),
+    // The second account fails after the first has answered.
+    (reply) => { if (reply.activities && ++histories === 2) throw new Error('offline'); return reply; },
+  ];
   for (const change of breaks) {
     const page = openPage(PAGE);
     await refresh(page, change);

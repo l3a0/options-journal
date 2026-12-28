@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import datetime
 
 import pytest
 
@@ -54,7 +55,21 @@ def block(page, name):
 def test_saved_replies_build_the_same_trades_as_the_sample(home, tmp_path):
     build.main(["--sample", "--out", str(tmp_path / "sample.html")])
     expected = (tmp_path / "sample.html").read_text("utf-8")
-    assert block(run(home), "seed-data") == block(expected, "seed-data")
+    ours, theirs = block(run(home), "seed-data"), block(expected, "seed-data")
+    assert ours | {"snapshot_asof": ""} == theirs | {"snapshot_asof": ""}
+
+
+def test_the_page_is_dated_by_its_oldest_file(home):
+    def saved(name, day):
+        when = datetime.fromisoformat(f"{day}T12:00").timestamp()
+        os.utime(home / name, (when, when))
+
+    saved("activities/Account A.txt", "2026-12-10")
+    saved("activities/Account B.txt", "2026-12-12")
+    saved("positions.json", "2026-12-11")
+    assert block(run(home), "seed-data")["snapshot_asof"] == "2026-12-10"
+    saved("positions.json", "2026-12-09")
+    assert block(run(home), "seed-data")["snapshot_asof"] == "2026-12-09"
 
 
 def test_the_newest_reply_for_an_account_wins(home):
@@ -87,7 +102,9 @@ def test_a_position_takes_its_underlying_from_the_fill_that_opened_it():
     fill["option_symbol"]["ticker"] = sample.ticker("DEMO 2027-01-15 P 200")
     rows = [["Account A", fill["option_symbol"]["ticker"], -1, 2.0, 300.0]]
     live = build.price_positions(rows, {"Account A"}, "x")
-    snapshot = build.make_snapshot({"Account A": [fill]}, live, today=sample.TODAY, year="2026")
+    snapshot = build.make_snapshot(
+        {"Account A": [fill]}, live, today="2026-12-18", year="2026", saved="x"
+    )
     assert [p["underlying"] for p in snapshot["live"]] == ["TEST"]
 
 

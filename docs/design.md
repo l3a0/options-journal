@@ -98,7 +98,8 @@ risks one to save another. Until
 the browser's own storage on one device.
 
 1. A save reads the stored notes again and changes one, so two open windows do
-   not undo each other.
+   not undo each other. When both change the same note, the second save is
+   refused and its text stays in the editor.
 2. Stored notes that cannot be read are never written over. The page says so
    and refuses to save.
 3. A save the browser refuses leaves the editor open with the text in it.
@@ -114,18 +115,20 @@ the browser's own storage on one device.
 | --- | --- |
 | Account names and ids in the code | They come from a settings file outside the repository |
 | A page built from real trades | It is written to the data folder, and no `.html` file but the template may be committed |
-| A real trade used as a test case | An option on a symbol outside the made-up list stops the push, when it is written as a broker or this project writes one |
+| A real trade used as a test case | An option on a symbol outside the made-up list stops the push, when it is written in a common form |
 | A commit that a later commit undoes | The check before a push reads every commit it would publish, with its message, author and file names |
 | A branch name, a tag or its message | The same check reads them |
 | Text for an issue or a pull request | `python -m options_journal.leaks --text` checks it, when a person or a session runs it |
-| An error message pasted into an issue | A bad position is named by its row number, never by its contents |
+| An error message pasted into an issue | A bad position is named by its row number, never by its contents. A message can name a file's path, which the `--text` check stops |
 
-Three gaps remain.
+Four gaps remain.
 
 1. The check is off in a new clone until `git config core.hooksPath .githooks`
    runs there, and on a branch cut before the hook existed.
 2. Nothing makes anyone run the check on text sent to GitHub another way.
-3. No pattern can tell that a bare amount, a symbol alone or a sentence came
+3. Without the settings file the check cannot know the account names. It says so
+   and goes on. CI never has that file.
+4. No pattern can tell that a bare amount, a symbol alone or a sentence came
    from a real trade, or knows every way to write one. A person still reads the
    diff.
 

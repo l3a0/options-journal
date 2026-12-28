@@ -5,6 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from options_journal import build, sample
 
 TESTS = Path(__file__).parent / "js" / "page.test.js"
@@ -37,12 +39,14 @@ def replies():
     return {"activities": history, "option_positions": held}
 
 
-def test_the_page_in_a_browser(tmp_path):
+# On both sides of UTC, because a date taken in the wrong zone is right on one of them.
+@pytest.mark.parametrize("zone", ["America/New_York", "Asia/Tokyo"])
+def test_the_page_in_a_browser(tmp_path, zone):
     page, saved = tmp_path / "sample.html", tmp_path / "replies.json"
     build.main(["--sample", "--out", str(page)])
     saved.write_text(json.dumps(replies()), "utf-8")
     env = os.environ | {"JOURNAL_PAGE": str(page), "JOURNAL_REPLIES": str(saved)}
-    env["TZ"] = "America/New_York"  # so that late evening is already tomorrow in UTC
+    env["TZ"] = zone
     ran = subprocess.run(
         ["node", "--test", str(TESTS)], capture_output=True, text=True, env=env, check=False
     )
