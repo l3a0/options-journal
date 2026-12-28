@@ -33,7 +33,23 @@ def tangled(seed):
     return rows
 
 
-CASES = {"sample": sample.activities()} | {
+def odd():
+    """What the sample leaves out: a strike with decimals, open legs, and an event with a fee."""
+    fill, sto, bto = sample.fill, sample.STO, sample.BTO
+    return [
+        fill("2026-05-01", "DEMO 2026-06-18 C 142.5", sto, -2, 300.0),
+        fill("2026-05-01", "DEMO 2026-06-18 C 147.125", bto, 2, -120.0),
+        fill("2026-06-18", "DEMO 2026-06-18 C 142.5", "OPTIONASSIGNMENT", 2, -5.0),
+        fill("2026-06-18", "DEMO 2026-06-18 C 147.125", "OPTIONEXERCISE", -2, -5.0),
+        fill("2026-12-01", "MOCK 2027-01-15 P 1234.375", sto, -3, 610.0),
+        fill("2026-12-01", "MOCK 2027-01-15 P 1229.5", bto, 2, -210.0),
+        fill("2026-12-02", "TEST 2027-01-15 C 52.5", sto, -1, 90.0),
+        fill("2026-12-02", "TEST 2027-02-19 C 52.5", bto, 1, -160.0),
+        fill("2026-12-03", "TEST 2027-03-19 C 57.5", bto, 1, -75.0),
+    ]
+
+
+CASES = {"sample": sample.activities(), "odd": {"Account A": odd()}} | {
     f"tangled {seed}": {"Account A": tangled(seed)} for seed in range(12)
 }
 
@@ -57,8 +73,9 @@ def test_both_engines_agree(name):
             for mine, other in zip(items, theirs[label][part], strict=True):
                 assert mine.keys() == other.keys()
                 for field, value in mine.items():
-                    # Half a cent rounds differently in the two languages.
-                    close = pytest.approx(other[field], abs=0.0101)
+                    # The two languages round half a cent differently, in the fields kept to a cent.
+                    room = 0.0101 if field in {"trade_pl", "entry_cash", "cash_basis"} else 1e-9
+                    close = pytest.approx(other[field], abs=room)
                     assert value == (close if isinstance(value, float) else other[field]), field
 
 
@@ -69,3 +86,11 @@ def test_the_tangled_cases_reach_every_kind_of_pairing():
             for t in build_trades(rows, label, today=sample.TODAY, year="2026")["trades"]:
                 kinds.add(t["spread_type"])
     assert kinds >= {"", "Calendar", "Diagonal", "Bull Put Spread", "Bear Call Spread"}
+
+
+def test_a_strike_is_written_whole():
+    built = build_trades(odd(), "Account A", today=sample.TODAY, year="2026")
+    names = [t["market"] for t in built["trades"]]
+    names += [p["description"] for p in built["open_positions"]]
+    assert "DEMO 142.5/147.125C 06-18" in names
+    assert "MOCK 1229.5/1234.375P 2027-01-15" in names

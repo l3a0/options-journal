@@ -171,7 +171,7 @@ When a heading changes, verify the Contents anchors still resolve. `tests/test_m
 ## Running things
 
 [README.md](README.md) carries the local commands. `scripts/setup-repo.sh` applies the ruleset,
-the labels and CodeQL to a repository, reading them from
+the labels, CodeQL, GitHub Pages and the `github-pages` environment to a repository, reading the first two from
 `.github/rulesets/default.json` and `.github/labels.json`. Take `DRY_RUN=1`
 first if you want to see what it would send.
 
@@ -197,9 +197,9 @@ A mechanical consequence of an edit is part of that edit, not a separate decisio
 
 This repo is public. Tracked files never carry secrets or machine-specific paths. Machine-local config lives under `~/.config/options-journal/`, and the design doc's Configuration section states the full rules. Sweep for leaks before any publish.
 
-The account names and ids live in `~/.config/options-journal/config.json`. Trades, positions, notes and every page built from them live under `~/.local/share/options-journal/`. None of it enters this repository, an issue, a pull request or a commit message, and neither does a count or a total drawn from it. Tests and examples use the symbols in `src/options_journal/sample.py` only.
+The account names and ids live in `~/.config/options-journal/config.json`. Trades, positions and every page built from them live under `~/.local/share/options-journal/`. Notes live in the storage of the browser that opened the page, until [#5](https://github.com/l3a0/options-journal/issues/5) moves them. None of it enters this repository, an issue, a pull request or a commit message, and neither does a count or a total drawn from it. Tests and examples use the symbols in `src/options_journal/sample.py` only.
 
-`.githooks/pre-push` runs `src/options_journal/leaks.py` on every commit a push would publish, once `git config core.hooksPath .githooks` has turned it on in a clone. It knows the shapes private data has. It cannot tell that a bare dollar amount or a sentence came from a real trade, so read the diff as well.
+`.githooks/pre-push` runs `src/options_journal/leaks.py` on every commit a push would publish, once `git config core.hooksPath .githooks` has turned it on in a clone. It knows the common shapes private data has. It cannot tell that a bare dollar amount or a sentence came from a real trade, so read the diff as well. No hook sees text sent to GitHub with `gh`, so run `uv run python -m options_journal.leaks --text` on the body of an issue, a comment or a pull request before posting it.
 
 ## Committing
 
@@ -229,6 +229,8 @@ Review by fanning out independent lenses, then verifying each finding adversaria
 **Consult the build team on every review (owner directive, 2026-10-29).** Beside completeness and over-reach, run `/l3a0:ask-team` in its lens mode. It seats the engineering roles the change touches, such as a risk engineer on a path that sends orders or a data engineer on data that cannot be recaptured, as more blind lenses, and returns their findings to the review rather than posting them. Their findings go through the same refutation pass as every other lens before anything is acted on, and the review folds what survives into its own comment. The skill ships in the `l3a0` Claude Code plugin from 0.5.0, which `## Keep the build board current` below says how to install. A review that cannot run it says so rather than skipping it silently.
 
 Verify by executing, not by reading. Mutate the code and confirm a test fails. A test that still passes under mutation does not cover what it claims to cover.
+
+**The last review comment's whole first line is `## Review complete`.** Each round posts its findings in one comment opening with `## Review`. Once a round has read the head and found nothing that must be fixed, the review posts a comment whose whole first line is exactly `## Review complete`, after the last push, naming that head. The build board counts a pull request as reviewed only from that line.
 
 **Watch the checks and fix what they find.** A pull request is not handed over until its checks have run and settled. Pushing is not the end of the work, because the branch that passes locally is not the branch CI builds. CI builds the merge of the branch and its base, and the base moves.
 
@@ -264,7 +266,7 @@ PR bodies use Markdown section headings, not a wall of prose. Lead with `## Why`
 
 The build board is a page on GitHub Pages that answers what is in flight and what to take next. A GitHub Action rebuilds it from GitHub on every issue and comment change, after each CI run, and on a schedule, so no session writes it. A pull request reaches it through the CI run that opening it or pushing to it starts, and through `issues` when its merge closes an issue. Any other pull request change waits for the next run of any kind. That covers a body edit, a submitted review, a label or title change, a close without merging, and opening or pushing a branch that conflicts with its base, which starts no CI run. What the board cannot read from GitHub on its own is judgement: which cards are ranked and in what order, which session holds a card, whether a plan is finished, and what a card waits on. A session that makes one of those calls and does not set it on GitHub has made the board wrong, and nothing else notices.
 
-So a session sets the matching label, "blocked by" link, marker line or `## Review` comment at the moment it makes the call. The `update-build-board` skill in the `l3a0` Claude Code plugin owns the formats and the full list of moments, and the plugin's `sync-prune-next` skill runs the status round that checks them. This repository keeps no copy of either skill, because the copies each repository once kept drifted apart. Install the plugin at 0.5.0 or later on each machine that runs a session here. These commands install it for the user, so it serves every repository on that machine, and they follow the plugin's `main` rather than a fixed version. Every session then runs what that `main` holds, including the plugin's hooks.
+So a session sets the matching label, "blocked by" link, marker line or `## Review complete` comment at the moment it makes the call. The `update-build-board` skill in the `l3a0` Claude Code plugin owns the formats and the full list of moments, and the plugin's `sync-prune-next` skill runs the status round that checks them. This repository keeps no copy of either skill, because the copies each repository once kept drifted apart. Install the plugin at 0.5.0 or later on each machine that runs a session here. These commands install it for the user, so it serves every repository on that machine, and they follow the plugin's `main` rather than a fixed version. Every session then runs what that `main` holds, including the plugin's hooks.
 
 ```bash
 claude plugin marketplace add l3a0/claude-plugins
@@ -279,4 +281,4 @@ The skill leaves what each `band:N` label means to the repository, so a session 
 
 ## Repo-specific policy
 
-**A change to the engine is checked against the owner's real history before it merges.** The made-up trades cover the shapes known today, and the real history has more. The session runs the old and the new code on the saved replies on the owner's machine and compares every trade. The pull request says whether they matched, and gives no count, symbol or amount.
+**A change to the engine is checked against the owner's real history before it merges.** The made-up trades cover the shapes known today, and the real history has more. The session runs the old and the new code on the saved replies on the owner's machine and compares every trade. The pull request says whether any trade changed that the change did not mean to, and gives no count, symbol or amount. A session with no access to those replies says so in the pull request, and the owner or a session on that machine runs the comparison before the merge.

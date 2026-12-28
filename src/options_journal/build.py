@@ -17,7 +17,9 @@ WEB = Path(__file__).parent / "web"
 CONFIG = Path.home() / ".config/options-journal/config.json"
 DATA = Path.home() / ".local/share/options-journal"
 COLORS = ("#2563eb", "#7c3aed", "#059669", "#d97706")
-TICKER = re.compile(r"(?P<root>[A-Z]{1,6}) *(?P<expiry>\d{6})(?P<kind>[CP])(?P<strike>\d{8})")
+TICKER = re.compile(
+    r"(?P<root>[A-Z][A-Z0-9]{0,5}) *(?P<expiry>\d{6})(?P<kind>[CP])(?P<strike>\d{8})"
+)
 
 
 class BuildError(Exception):
@@ -48,14 +50,15 @@ def read_activities(folder, accounts):
     for path in sorted(folder.glob("*"), key=lambda p: p.stat().st_mtime):
         if path.suffix not in (".json", ".txt"):
             continue
-        reply = unwrap(_read(path))
+        reply = _unwrap(_read(path), path)
         if not isinstance(reply, dict) or not isinstance(reply.get("activities"), list):
             raise BuildError(f"{path}: not a saved snaptrade_get_activities reply")
         if reply.get("account_id") in ids:
             found[ids[reply["account_id"]]] = reply["activities"]
-    missing = [label for label in ids.values() if label not in found]
+    # Accounts are named by their place in the settings file, because their names are private.
+    missing = [str(n) for n, label in enumerate(ids.values(), 1) if label not in found]
     if missing:
-        raise BuildError(f"{folder}: no saved activities for {', '.join(missing)}")
+        raise BuildError(f"no saved activities for account {', '.join(missing)} in the settings")
     return {label: found[label] for label in ids.values()}
 
 
@@ -81,6 +84,8 @@ def price_positions(rows, labels, path):
         match = TICKER.fullmatch(str(ticker))
         if match is None:
             raise BuildError(f"{path}: position {number} has no option ticker")
+        if not all(isinstance(value, int | float) for value in (units, price, average)):
+            raise BuildError(f"{path}: position {number} needs numbers for units, price and cost")
         expiry = match["expiry"]
         live.append(
             {
@@ -101,15 +106,27 @@ def price_positions(rows, labels, path):
 
 def make_snapshot(activities, live, *, today, year):
     """The trades the page shows before its first refresh."""
-    accounts = [
-        build_trades(rows, label, today=today, year=year) for label, rows in activities.items()
-    ]
+    accounts = []
+    for number, (label, rows) in enumerate(activities.items(), 1):
+        try:
+            accounts.append(build_trades(rows, label, today=today, year=year))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            # The original message would quote the row, and the row is private.
+            message = f"account {number} in the settings has an activity this cannot read"
+            raise BuildError(message) from None
     trades = [t for a in accounts for t in a["trades"]]
     trades.sort(key=lambda t: (t["exit_date"], t["entry_date"]))
+    lots = [lot for a in accounts for lot in a["open_lots"]]
+    # An index option's ticker can start with another name than its underlying's, and the page
+    # finds a position's age by its underlying.
+    names = {(lot["account"], lot["ticker"]): lot["underlying"] for lot in lots}
+    live = [
+        p | {"underlying": names.get((p["account"], p["ticker"]), p["underlying"])} for p in live
+    ]
     return {
         "trades": trades,
         "open_positions": [p for a in accounts for p in a["open_positions"]],
-        "open_lots": [lot for a in accounts for lot in a["open_lots"]],
+        "open_lots": lots,
         "live": live,
         "snapshot_asof": today,
     }
@@ -140,10 +157,13 @@ def render(config, snapshot):
     return re.sub("|".join(map(re.escape, parts)), lambda m: parts[m[0]], page)
 
 
-def unwrap(reply):
+def _unwrap(reply, path):
     """A saved tool reply is the JSON itself, or `{"result": "<JSON text>"}` around it."""
     while isinstance(reply, dict) and isinstance(reply.get("result"), str):
-        reply = json.loads(reply["result"])
+        try:
+            reply = json.loads(reply["result"])
+        except ValueError:
+            raise BuildError(f"{path}: the saved reply is not JSON inside") from None
     return reply
 
 

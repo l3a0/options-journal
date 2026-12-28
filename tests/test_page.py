@@ -42,6 +42,7 @@ def test_the_page_in_a_browser(tmp_path):
     build.main(["--sample", "--out", str(page)])
     saved.write_text(json.dumps(replies()), "utf-8")
     env = os.environ | {"JOURNAL_PAGE": str(page), "JOURNAL_REPLIES": str(saved)}
+    env["TZ"] = "America/New_York"  # so that late evening is already tomorrow in UTC
     ran = subprocess.run(
         ["node", "--test", str(TESTS)], capture_output=True, text=True, env=env, check=False
     )

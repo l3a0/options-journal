@@ -58,7 +58,7 @@ on:
   # schedule saw about 11% of its slots fire over 185 hours, with up to 603
   # minutes between two runs. The generator reads this line, and the page
   # calls the board stale once it is older than the longest gap between two
-  # runs plus SCHEDULE_DELAY_ALLOWANCE in scripts/build_board.py, so changing
+  # runs plus SCHEDULE_DELAY_ALLOWANCE in repo-template's scripts/build_board.py, so changing
   # the line here moves the threshold too. Off the hour, because the top of
   # the hour is when GitHub is busiest.
   schedule:

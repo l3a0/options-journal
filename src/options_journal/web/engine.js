@@ -287,7 +287,7 @@
     }
     return trades;
   }
-  function fmtK(n) { return (n % 1 === 0) ? String(n) : String(n); }
+  function fmtK(n) { return String(n); }
 
   function combineOpen(openLots) {
     var groups = {}, calPool = {}, pool3 = {}, k, i;

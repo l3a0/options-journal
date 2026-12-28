@@ -8,6 +8,10 @@ import pytest
 from options_journal import build, sample
 
 ACCOUNTS = sample.CONFIG["accounts"]
+UNREADABLE = sample.fill("2026-12-01", "DEMO 2027-01-15 P 200", sample.STO, -1, 300.0) | {
+    "units": "private"
+}
+NO_PRICE = ["Account A", sample.ticker("DEMO 2027-01-15 P 200"), 1, None, 1]
 
 
 @pytest.fixture
@@ -61,6 +65,32 @@ def test_the_newest_reply_for_an_account_wins(home):
     assert shown(home) == {"Account B"}
 
 
+def test_a_position_is_priced_as_worked_by_hand():
+    contract = sample.ticker("DEMO 2027-01-15 P 200")
+    (row,) = build.price_positions([["Account A", contract, -2, 6.4, 280.0]], {"Account A"}, "x")
+    assert row == {
+        "account": "Account A",
+        "ticker": contract,
+        "underlying": "DEMO",
+        "expiry": "2027-01-15",
+        "kind": "PUT",
+        "strike": 200,
+        "units": -2,
+        "price": 6.4,
+        "avg": 280.0,
+        "pl": -720.0,
+    }
+
+
+def test_a_position_takes_its_underlying_from_the_fill_that_opened_it():
+    fill = sample.fill("2026-12-01", "TEST 2027-01-15 P 200", sample.STO, -1, 300.0)
+    fill["option_symbol"]["ticker"] = sample.ticker("DEMO 2027-01-15 P 200")
+    rows = [["Account A", fill["option_symbol"]["ticker"], -1, 2.0, 300.0]]
+    live = build.price_positions(rows, {"Account A"}, "x")
+    snapshot = build.make_snapshot({"Account A": [fill]}, live, today=sample.TODAY, year="2026")
+    assert [p["underlying"] for p in snapshot["live"]] == ["TEST"]
+
+
 def test_a_short_gains_when_its_price_falls():
     contract = sample.ticker("DEMO 2027-01-15 P 200")
     rows = [["Account A", contract, units, 1.0, 150.0] for units in (2, -2)]
@@ -78,7 +108,19 @@ def test_a_short_gains_when_its_price_falls():
             lambda h: save(h / "config.json", {"year": 2026, "accounts": [ACCOUNTS[0]] * 2}),
             "two accounts share one id",
         ),
-        (lambda h: (h / "activities" / "Account B.txt").unlink(), "no saved activities for"),
+        (
+            lambda h: (h / "activities" / "Account B.txt").unlink(),
+            "no saved activities for account 2 in the settings",
+        ),
+        (lambda h: save(h / "activities" / "x.json", {"result": "{"}), "x.json: .* not JSON"),
+        (
+            lambda h: reply(h, ACCOUNTS[0]["id"], [UNREADABLE], name="x.json", age=-9),
+            "account 1 in the settings has an activity this cannot read$",
+        ),
+        (
+            lambda h: save(h / "positions.json", {"positions": [NO_PRICE]}),
+            "position 1 needs numbers",
+        ),
         (lambda h: save(h / "activities" / "x.json", {"error": "denied"}), "not a saved"),
         (lambda h: save(h / "positions.json", []), "needs a positions list"),
         (lambda h: save(h / "positions.json", {"positions": [["Account A"]]}), "position 1"),

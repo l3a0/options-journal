@@ -47,16 +47,33 @@ Real data stays outside the repository, in two places.
 Then `uv run options-journal` writes `build/journal.html` in that data folder.
 The built page holds every trade, so it is as private as the data.
 
+Notes are not in that folder. The page keeps them in the browser that opened
+it, on that device only, and its Export journal button saves them to a file.
+Clearing the browser's data deletes them. Moving them somewhere safer is
+[#3](https://github.com/l3a0/options-journal/issues/3) and
+[#5](https://github.com/l3a0/options-journal/issues/5).
+
+Refresh works only in the Claude desktop app. Anywhere else the page shows the
+trades it was built with.
+
 ## Before the first push from a clone
 
 ```bash
 git config core.hooksPath .githooks
 ```
 
-That turns on a check that stops a push holding an account id, an option on a
-symbol the made-up trades do not use, or a file type that can hold trades. It
-also looks for the account names in the settings file. A push to a public
-repository cannot be taken back, and CI runs only after it.
+That turns on a check of what a push would publish. It stops an account id, an
+option on a symbol the made-up trades do not use when it is written in a common
+form, a file type that can hold trades, and the account names and ids in the
+settings file. It cannot recognize every way of writing a trade, so read the
+diff too. A push to a public repository cannot be taken back, and CI runs only
+after it.
+
+No hook sees text sent to an issue or a pull request, so check that by hand:
+
+```bash
+uv run python -m options_journal.leaks --text < body.md
+```
 
 ## Run the checks
 

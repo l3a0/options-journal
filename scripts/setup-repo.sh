@@ -30,7 +30,7 @@
 #
 # `strict_required_status_checks_policy` asks that a branch hold the current
 # `main`, with its required checks passed on that head, before it merges.
-# README.md's entry for the ruleset says why, what it costs, and that an
+# The entry for the ruleset in repo-template's README.md says why, what it costs, and that an
 # admin's push or merge through the bypass skips it.
 #
 # The live ruleset changes only when this script runs again after the ruleset
@@ -249,6 +249,6 @@ fi
 # that no longer exists.
 cat <<'NOTES'
 
-Done with the GitHub side. The rest is in README.md, under
-"Starting a repo from it". Nothing here can guess those.
+Done with the GitHub side. The rest is in the README.md of l3a0/repo-template,
+under "Starting a repo from it". Nothing here can guess those.
 NOTES

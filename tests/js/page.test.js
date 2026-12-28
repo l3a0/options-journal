@@ -1,5 +1,5 @@
-// What the built page shows, and what Refresh does. test_page.py builds the page and the
-// replies these tests read, then runs them.
+// What the built page shows, how it keeps notes, and what Refresh does. test_page.py builds the
+// page and the replies these tests read, then runs them.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -9,6 +9,17 @@ const PAGE = process.env.JOURNAL_PAGE;
 const REPLIES = JSON.parse(fs.readFileSync(process.env.JOURNAL_REPLIES, 'utf8'));
 const NOTES = 'optionsTradeJournal.v1';
 const REVIEWS = 'optionsTradeJournal.reviews.v1';
+const KEY = 'Account A|DEMO 220/230C 04-17|2026-03-02|2026-03-12|Short|3#0';
+const OTHER = 'Account A|FAKE 80C 07-31/10-16 CAL|2026-07-01|2026-07-20|Long|2#0';
+const NOTE = { setup: 'Bear Call Spread', mistakes: ['Oversized'], grade: 'A', plan: 'yes',
+  emotion: 2, pop: 70, rolled: false, risk: 330, notes: 'x', ts: 1 };
+const withNotes = (notes) => ({ [NOTES]: JSON.stringify(notes) });
+const saved = (page) => JSON.parse(page.kept[NOTES]);
+const write = (page, id, words) => {
+  page.run(`openEditor(${JSON.stringify(id)})`);
+  page.node('#m-notes').value = words;
+  page.node('#m-save').fire('click');
+};
 
 // SnapTrade's replies arrive as JSON text inside JSON text, which is how the app hands them over.
 const wrap = (reply) => {
@@ -23,7 +34,10 @@ function snaptrade(change = (reply) => reply) {
     },
   };
 }
-const settle = (page) => page.run('refreshFromSnaptrade()');
+const refresh = async (page, change) => {
+  page.window.cowork = snaptrade(change);
+  await page.run('refreshFromSnaptrade()');
+};
 
 test('every table and total is filled from the snapshot', () => {
   const page = openPage(PAGE);
@@ -34,8 +48,48 @@ test('every table and total is filled from the snapshot', () => {
     assert.ok(page.rows(table) >= 1, `${table} is empty`);
   }
   const total = page.seed.trades.reduce((sum, t) => sum + t.trade_pl, 0);
-  const shown = page.node('#kpi-ytd').querySelector('.value').textContent;
-  assert.equal(shown, page.run(`fmt$(${total})`));
+  assert.equal(page.kpi('kpi-ytd'), page.run(`fmt$(${total})`));
+});
+
+// Five trades worked by hand. Today is Friday 2026-12-18, and its week starts on the 14th.
+const FIVE = [
+  ['Account A', '2025-12-30', 100, 1000], ['Account A', '2026-11-30', 200, 400],
+  ['Account A', '2026-12-04', -50, 100], ['Account B', '2026-12-14', 30, -60],
+  ['Account B', '2026-12-18', -80, 160],
+].map(([account, exit_date, trade_pl, entry_cash]) => ({
+  account, exit_date, trade_pl, entry_cash, entry_date: '2025-12-01', expiry: '2027-01-15',
+  market: 'DEMO', underlying: 'DEMO', side: 'Long', size: 1, option_kind: 'CALL', bars_held: 1,
+}));
+
+test('the figures match five trades worked by hand', () => {
+  const page = openPage(PAGE);
+  page.run(`allTrades=${JSON.stringify(FIVE)}.map(enrich); assignIds(allTrades); renderAll()`);
+  assert.equal(page.kpi('kpi-ytd'), '$100.00');
+  assert.equal(page.kpi('kpi-mtd'), '-$100.00');
+  assert.equal(page.kpi('kpi-wtd'), '-$50.00');
+  const all = page.get('agg(allTrades)');
+  assert.deepEqual([all.net, all.winRate, all.expectancy], [200, 60, 40]);
+  const summary = page.get('computeSummary(allTrades)');
+  assert.deepEqual([summary.grossP, summary.grossL, summary.wins, summary.losses, summary.maxDD],
+    [330, -130, 3, 2, 100]);
+  assert.match(page.text('#weekly-table tbody'),
+    /2026-12-14 2 -\$50\.00 2026-11-30 2 \$150\.00 2025-12-29 1 \$100\.00/);
+  assert.match(page.text('#premium-table tbody'), /10\.2%/); // kept 170 of 1,660 collected
+  page.node('#tabs').added[1].fire('click');
+  assert.equal(page.kpi('kpi-ytd'), '-$50.00');
+  assert.equal(page.rows('journal-table'), 2);
+});
+
+test('year to date starts again in January', () => {
+  const page = openPage(PAGE, { now: '2027-01-08T15:00:00Z' });
+  assert.equal(page.kpi('kpi-ytd'), '$0.00');
+  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+});
+
+test('the day changes at local midnight', () => {
+  const page = openPage(PAGE, { now: '2027-01-01T03:00:00Z' });
+  assert.equal(page.run('todayStr()'), '2026-12-31');
+  assert.notEqual(page.kpi('kpi-ytd'), '$0.00');
 });
 
 test('account names come from the settings', () => {
@@ -45,17 +99,103 @@ test('account names come from the settings', () => {
   for (const label of labels) assert.ok(page.node('#subtitle').textContent.includes(label));
 });
 
+test('text from the broker, the settings and the notes cannot become part of the page', () => {
+  const bad = '<img src=x onerror=alert(1)>';
+  const page = openPage(PAGE);
+  page.run(`allTrades=allTrades.slice(0,2).map(t=>({...t, market:${JSON.stringify(bad)},
+      underlying:${JSON.stringify(bad)}, structure:${JSON.stringify(bad)}, account:${JSON.stringify(bad)},
+      exit_reason:${JSON.stringify(bad)}}));
+    allOpen=[{...allOpen[0], description:${JSON.stringify(bad)}, spread_type:${JSON.stringify(bad)}}];
+    allLive=[{...allLive[0], underlying:${JSON.stringify(bad)}, account:${JSON.stringify(bad)}, pl:-9}];
+    allOpenLots=[{...allOpenLots[0], ...allLive[0], date:'2026-11-01'}];
+    ACCOUNTS[${JSON.stringify(bad)}]='x'; assignIds(allTrades);
+    ann={[allTrades[0].tradeId]:{setup:${JSON.stringify(bad)},grade:${JSON.stringify(bad)},
+      mistakes:[${JSON.stringify(bad)}],emotion:${JSON.stringify(bad)}}}; renderAll()`);
+  const drawn = ['#journal-table tbody', '#open-table tbody', '#openrisk-table tbody', '#risk-alert',
+    '#daily-table tbody', '#underlying-table tbody', '#structure-table tbody', '#setup-table tbody',
+    '#mistake-table tbody', '#capture-structure tbody', '#top-winners tbody', '#top-losers tbody',
+    '#report-header', '#chart-legend', '#f-struct'];
+  for (const place of drawn) {
+    assert.ok(page.node(place), `${place} is not on the page`);
+    assert.doesNotMatch(page.html(place), /<img/, place);
+  }
+  assert.match(page.html('#journal-table tbody'), /&#60;img/);
+});
+
 // A note is stored under this key. If the key's parts change, every note already written stops
 // showing, and nothing else fails.
 test('a note stays attached to its trade', () => {
-  const key = 'Account A|DEMO 220/230C 04-17|2026-03-02|2026-03-12|Short|3#0';
-  const note = { setup: 'Bear Call Spread', mistakes: ['Oversized'], grade: 'A', plan: 'yes',
-    emotion: 2, pop: 70, rolled: false, risk: 330, notes: 'x', ts: 1 };
-  const page = openPage(PAGE, { storage: { [NOTES]: JSON.stringify({ [key]: note }) } });
+  const page = openPage(PAGE, { storage: withNotes({ [KEY]: NOTE }) });
   assert.match(page.node('#prog-pct').textContent, /^1 \//);
   assert.match(page.text('#mistake-table tbody'), /Oversized 1 \$165\.00 0\.50R/);
   assert.match(page.text('#setup-table tbody'), /Bear Call Spread/);
   assert.match(page.text('#emotion-table tbody'), /Tilted/);
+});
+
+test('saving a note keeps every other note, and clearing removes only its own', () => {
+  const page = openPage(PAGE, { storage: withNotes({ [KEY]: NOTE }) });
+  page.run(`openEditor(${JSON.stringify(OTHER)})`);
+  page.node('#m-setup').value = ' Calendar ';
+  page.node('#m-notes').value = 'closed early';
+  page.node('#m-emo').value = '7';
+  page.node('#m-pop').value = '65';
+  page.node('#m-risk').value = '120';
+  page.picked['#m-mistakes .chip.on'] = [{ textContent: 'FOMO' }];
+  page.picked['#m-grade button.on'] = { dataset: { g: 'B' } };
+  page.picked['#m-plan button.on'] = { dataset: { p: 'no' } };
+  page.node('#m-rolled').dataset.on = '1';
+  page.node('#m-save').fire('click');
+  const wrote = { setup: 'Calendar', notes: 'closed early', mistakes: ['FOMO'], grade: 'B', plan: 'no',
+    emotion: 7, pop: 65, risk: 120, rolled: true, ts: Date.parse('2026-12-18T15:00:00Z') };
+  assert.deepEqual(saved(page), { [KEY]: NOTE, [OTHER]: wrote });
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  assert.equal(page.node('#m-notes').value, 'x');
+  page.run(`openEditor(${JSON.stringify(OTHER)})`);
+  assert.deepEqual(['#m-setup', '#m-notes', '#m-pop', '#m-risk'].map((id) => page.node(id).value),
+    ['Calendar', 'closed early', 65, 120]);
+  page.node('#m-clear').fire('click');
+  assert.deepEqual(saved(page), { [KEY]: NOTE });
+});
+
+test('a second window does not undo the first window\'s notes', () => {
+  const kept = {};
+  const [first, second] = [openPage(PAGE, { kept }), openPage(PAGE, { kept })];
+  write(first, KEY, 'from the first');
+  write(second, OTHER, 'from the second');
+  assert.deepEqual(Object.values(saved(second)).map((n) => n.notes), ['from the first', 'from the second']);
+  first.tell('storage', { key: NOTES });
+  assert.match(first.node('#prog-pct').textContent, /^2 \//);
+});
+
+for (const broken of ['{"half":', '[]', 'null', '7']) {
+  test(`saved notes that cannot be read are never written over: ${broken}`, () => {
+    const page = openPage(PAGE, { storage: { [NOTES]: broken } });
+    assert.match(page.node('#notes-alert').textContent, /cannot be read/);
+    write(page, KEY, 'new');
+    assert.equal(page.kept[NOTES], broken);
+    assert.match(page.node('#m-error').textContent, /cannot be read/);
+  });
+}
+
+test('a note the browser refuses to store stays in the open editor', () => {
+  const page = openPage(PAGE, { full: true });
+  write(page, KEY, 'long thoughts');
+  assert.match(page.node('#m-error').textContent, /refused/);
+  assert.equal(page.node('#overlay').classList.contains('open'), true);
+  assert.equal(page.node('#m-notes').value, 'long thoughts');
+  assert.match(page.node('#prog-pct').textContent, /^0 \//);
+});
+
+test('a note whose trade is gone is counted and exported', () => {
+  const lost = 'Account A|DEMO  261120P00200000|2026-10-01|2026-10-09|Short|1#0';
+  const older = 'Account A|DEMO  250620P00200000|2025-06-01|2025-06-09|Short|1#0';
+  const page = openPage(PAGE, {
+    storage: withNotes({ [KEY]: NOTE, [lost]: { notes: 'where did it go' }, [older]: { notes: 'last year' } }),
+  });
+  assert.match(page.node('#notes-alert').textContent, /^1 note matches no trade/);
+  page.node('#export-btn').fire('click');
+  for (const words of ['where did it go', 'last year', '"Oversized"']) assert.ok(page.window.exported.includes(words));
+  assert.equal(page.window.exported.split('\n').length, 1 + page.seed.trades.length + 2);
 });
 
 test('two trades with the same details get different keys', () => {
@@ -84,6 +224,18 @@ test('a review is logged once a day, and a monthly one covers the shorter ones',
   assert.equal(page.node('#last-review').textContent, '2026-12-18');
 });
 
+test('an evening review counts for that day, and an unreadable log is left alone', () => {
+  const page = openPage(PAGE, { now: '2026-12-18T03:00:00Z' });
+  write(page, KEY, 'late');
+  assert.equal(page.node('#last-review').textContent, '2026-12-17');
+  assert.equal(page.node('#review-streak').textContent, '1 day(s)');
+  for (const broken of ['[{', 'null', '{}']) {
+    const other = openPage(PAGE, { storage: { [REVIEWS]: broken } });
+    other.run("logReviewCascade('weekly')");
+    assert.equal(other.kept[REVIEWS], broken);
+  }
+});
+
 test('an open position is flagged once it is losing after more than seven days', () => {
   const page = openPage(PAGE);
   const flagged = (pl, opened) => page.run(`computeOpenRisk(
@@ -96,37 +248,61 @@ test('an open position is flagged once it is losing after more than seven days',
   assert.equal(page.run('posPL(2, 150, -3)'), -150);
 });
 
-test('refreshing with the same history changes no trade', async () => {
-  const page = openPage(PAGE, { cowork: snaptrade() });
-  await settle(page);
-  assert.match(page.html('#status'), /Live/);
-  const before = page.seed.trades.map((t) => `${t.account} ${t.market} ${t.exit_date} ${t.size}`);
-  const after = JSON.parse(page.run('JSON.stringify(allTrades)'))
-    .map((t) => `${t.account} ${t.market} ${t.exit_date} ${t.size}`);
-  assert.deepEqual(after.sort(), before.sort());
+test('outside the desktop app the page says it cannot refresh', () => {
+  const page = openPage(PAGE);
+  assert.match(page.text('#status'), /works only in the Claude desktop app/);
+  assert.equal(page.node('#refresh-btn').disabled, true);
 });
 
-test('refreshing replaces prices, and keeps the old ones when none arrive', async () => {
+// The second clock is in the next year, when the settings still ask for trades since 2026.
+for (const now of ['2026-12-18T15:00:00Z', '2027-01-04T15:00:00Z']) {
+  test(`refreshing with the same history changes nothing, on ${now.slice(0, 10)}`, async () => {
+    const page = openPage(PAGE, { now, storage: withNotes({ [KEY]: NOTE }) });
+    // Python rounds a price's profit to the cent and the browser does not, so both are rounded here.
+    const sorted = (rows) => rows.map((r) => JSON.stringify(
+      'pl' in r ? { ...r, pl: Math.round(r.pl * 1e4) / 1e4 } : r, Object.keys(r).sort())).sort();
+    const everything = () => ['allTrades', 'allOpen', 'allOpenLots', 'allLive'].map((n) => sorted(page.get(n)));
+    const before = everything();
+    await refresh(page);
+    assert.match(page.html('#status'), /Live/);
+    assert.deepEqual(everything(), before);
+    assert.match(page.node('#prog-pct').textContent, /^1 \//);
+  });
+}
+
+test('refreshing replaces prices', async () => {
   const page = openPage(PAGE);
-  const snapshot = page.html('#openrisk-table tbody');
-  const refresh = async (change) => {
-    page.run('window').cowork = snaptrade(change);
-    await settle(page);
-    return page.html('#openrisk-table tbody');
-  };
-  const live = await refresh((reply) => {
-    for (const p of reply.option_positions || []) p.price *= 1.5;
+  const before = page.get('allLive');
+  await refresh(page, (reply) => {
+    for (const p of reply.option_positions || []) p.price += 1;
     return reply;
   });
-  assert.notEqual(live, snapshot);
-  const kept = await refresh((reply) => (reply.option_positions ? { ...reply, option_positions: [] } : reply));
-  assert.equal(kept, live);
+  page.get('allLive').forEach((p, i) => assert.ok(Math.abs(p.pl - before[i].pl - 100 * p.units) < 0.001));
 });
 
-test('a failed refresh says so and keeps the trades on screen', async () => {
-  const cowork = { callMcpTool: async () => { throw new Error('offline'); } };
-  const page = openPage(PAGE, { cowork });
-  await settle(page);
-  assert.match(page.text('#status'), /Refresh failed.*offline/);
-  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+const failures = {
+  'the call fails': () => { throw new Error('timeout'); },
+  'no positions arrive': (reply) => ({ ...reply, option_positions: [] }),
+  'a price is missing': (reply) => { reply.option_positions[0].price = null; return reply; },
+};
+for (const [what, spoil] of Object.entries(failures)) {
+  test(`old prices stay and are called old when ${what}`, async () => {
+    const page = openPage(PAGE);
+    const before = page.get('allLive');
+    await refresh(page, (reply, kind) => (
+      kind === 'option_positions' && reply.option_positions.length ? spoil(reply) : reply));
+    assert.deepEqual(page.get('allLive'), before);
+    assert.match(page.text('#status'), /prices are old for Account A/);
+    assert.doesNotMatch(page.text('#status'), /Live/);
+  });
+}
+
+test('a failed or empty history says so and keeps the trades on screen', async () => {
+  const breaks = [() => { throw new Error('offline'); }, (reply) => ({ ...reply, activities: [] })];
+  for (const change of breaks) {
+    const page = openPage(PAGE);
+    await refresh(page, change);
+    assert.match(page.text('#status'), /Refresh failed.*(offline|empty history)/);
+    assert.equal(page.rows('journal-table'), page.seed.trades.length);
+  }
 });

@@ -163,7 +163,9 @@ def combine_open(open_lots):
         longs, shorts = _split_sides(group)
         for lg, sh in _nearest_strikes(longs, shorts):
             low, high = sorted((lg["strike"], sh["strike"]))
-            text = f"{lg['underlying']} {low:g}/{high:g}{lg['kind'][0]} {lg['expiry']}"
+            text = (
+                f"{lg['underlying']} {_strike(low)}/{_strike(high)}{lg['kind'][0]} {lg['expiry']}"
+            )
             out.append(_open_spread(lg, sh, _vertical_name(lg, sh), text))
         for lot in _left(longs + shorts):
             same_day[_key(lot, "account underlying kind date")].append(lot)
@@ -297,16 +299,16 @@ def _cross_name(lg, sh):
 
 def _cross_text(lg, sh, *, year):
     near, far = (e if year else e[5:] for e in sorted((lg["expiry"], sh["expiry"])))
-    head = f"{lg['underlying']} {lg['strike']:g}"
+    head = f"{lg['underlying']} {_strike(lg['strike'])}"
     if lg["strike"] == sh["strike"]:
         return f"{head}{lg['kind'][0]} {near}/{far} CAL"
-    return f"{head}/{sh['strike']:g}{lg['kind'][0]} {near}/{far} DIAG"
+    return f"{head}/{_strike(sh['strike'])}{lg['kind'][0]} {near}/{far} DIAG"
 
 
 def _vertical(lg, sh):
     low, high = sorted((lg["strike"], sh["strike"]))
     name = _vertical_name(lg, sh)
-    market = f"{lg['underlying']} {low:g}/{high:g}{lg['kind'][0]} {lg['expiry'][5:]}"
+    market = f"{lg['underlying']} {_strike(low)}/{_strike(high)}{lg['kind'][0]} {lg['expiry'][5:]}"
     return _closed_spread(lg, sh, name, "Close Spread", market, lg["expiry"], abs(high - low))
 
 
@@ -396,6 +398,11 @@ def _open_spread(lg, sh, name, text):
         "opened": min(lg["date"], sh["date"]),
         "cash_basis": round(cash, 2),
     }
+
+
+def _strike(value):
+    """The shortest exact text, as JavaScript writes it, because it is part of a note's key."""
+    return str(int(value)) if value == int(value) else repr(float(value))
 
 
 def _days(start, end):

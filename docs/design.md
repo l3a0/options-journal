@@ -6,6 +6,7 @@
 - [Design for 10x, plan the rewrite before 100x, build at 1x](#design-for-10x-plan-the-rewrite-before-100x-build-at-1x)
 - [Every design weighs the whole lifecycle](#every-design-weighs-the-whole-lifecycle)
 - [How trades are built](#how-trades-are-built)
+- [How a note is kept](#how-a-note-is-kept)
 - [What keeps private data out](#what-keeps-private-data-out)
 - [Design principles](#design-principles)
 - [How work is cut and ordered](#how-work-is-cut-and-ordered)
@@ -82,6 +83,29 @@ compares every field. The price is that each change is written twice. What it
 buys is a second opinion, since a mistake has to be made in two languages to
 pass.
 
+One gap is known. The engines leave out what they cannot match, and the page
+does not say so. That covers a close with no opening fill, a fill the broker
+did not mark as opening or closing, and an option past its expiry that the
+broker never reported as expired. The totals leave those out too.
+[#7](https://github.com/l3a0/options-journal/issues/7) makes the page
+show them.
+
+## How a note is kept
+
+A note took a person's time to write and exists nowhere else, so the page never
+risks one to save another. Until
+[#5](https://github.com/l3a0/options-journal/issues/5) moves them, notes live in
+the browser's own storage on one device.
+
+1. A save reads the stored notes again and changes one, so two open windows do
+   not undo each other.
+2. Stored notes that cannot be read are never written over. The page says so
+   and refuses to save.
+3. A save the browser refuses leaves the editor open with the text in it.
+4. A trade's key changes when the broker later reports another leg of it. Its
+   note then matches no trade, so the page counts such notes and the export
+   includes them.
+
 ## What keeps private data out
 
 **Table:** Each way private data could reach this repository, and what stops it
@@ -90,14 +114,20 @@ pass.
 | --- | --- |
 | Account names and ids in the code | They come from a settings file outside the repository |
 | A page built from real trades | It is written to the data folder, and no `.html` file but the template may be committed |
-| A real trade used as a test case | An option on a symbol outside the made-up list stops the push |
-| A commit that a later commit undoes | The check before a push reads every commit it would publish |
+| A real trade used as a test case | An option on a symbol outside the made-up list stops the push, when it is written as a broker or this project writes one |
+| A commit that a later commit undoes | The check before a push reads every commit it would publish, with its message, author and file names |
+| A branch name, a tag or its message | The same check reads them |
+| Text for an issue or a pull request | `python -m options_journal.leaks --text` checks it, when a person or a session runs it |
 | An error message pasted into an issue | A bad position is named by its row number, never by its contents |
 
-Two gaps remain. The check is off in a new clone until
-`git config core.hooksPath .githooks` runs there. And no pattern can tell that
-a bare amount or a sentence came from a real trade, so a person still reads the
-diff.
+Three gaps remain.
+
+1. The check is off in a new clone until `git config core.hooksPath .githooks`
+   runs there, and on a branch cut before the hook existed.
+2. Nothing makes anyone run the check on text sent to GitHub another way.
+3. No pattern can tell that a bare amount, a symbol alone or a sentence came
+   from a real trade, or knows every way to write one. A person still reads the
+   diff.
 
 ## Design principles
 

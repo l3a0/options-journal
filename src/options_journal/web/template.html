@@ -122,7 +122,7 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
   </header>
 
   <div class="tabs" id="tabs">
-    <div class="tab active" data-acct="ALL">Combined</div>
+    <div class="tab active" id="tab-all" data-acct="ALL">Combined</div>
   </div>
 
   <div class="settings-bar">
@@ -136,7 +136,7 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
 
   <!-- journaling progress + review -->
   <div class="banner">
-    <div><div class="lbl">Trades journaled</div><div class="big" id="prog-pct">—</div><div class="progressbar"><i id="prog-bar" style="width:0%"></i></div></div>
+    <div><div class="lbl">Trades journaled</div><div class="big" id="prog-pct">—</div><div class="progressbar"><i id="prog-bar" style="width:0%"></i></div><div id="notes-alert" style="color:#b45309;font-size:12px;margin-top:6px"></div></div>
     <div class="grow"></div>
     <div><div class="lbl">Last review</div><div id="last-review" style="font-weight:600">—</div></div>
     <div><div class="lbl">Review streak</div><div id="review-streak" style="font-weight:600">—</div></div>
@@ -322,7 +322,7 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
   </div>
 
   <div class="note" style="text-align:center;color:#9ca3af;margin-top:8px">
-    Same verified engine as the P/L dashboard (per-contract FIFO, verticals combined, premium retained). Auto 1R = a stop-loss at the slider % of entry premium (default 50%); override per trade (e.g. your exact stop) in its journal entry. * = manual 1R. Journal entries are stored locally on this device.
+    Auto 1R = a stop-loss at the slider % of entry premium (default 50%); override per trade (e.g. your exact stop) in its journal entry. * = manual 1R. Journal entries are kept in this browser on this device only.
   </div>
 </div>
 
@@ -362,6 +362,7 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
     </div>
     <label class="fld">Notes / thesis / what I'd do differently</label>
     <textarea id="m-notes" placeholder="Why I entered, how it played out, the lesson…"></textarea>
+    <div id="m-error" role="alert" style="color:#b91c1c;font-weight:600;margin-top:8px"></div>
     <div class="actions">
       <button class="ghost" id="m-clear" style="color:#b91c1c">Clear entry</button>
       <div style="display:flex; gap:8px">
@@ -399,13 +400,27 @@ const SKEY = 'optionsTradeJournal.stopPct';
 // ---------- storage (graceful fallback if localStorage unavailable) ----------
 let memStore = {};
 function lsGet(k){ try { return window.localStorage.getItem(k); } catch(e){ return memStore[k] || null; } }
-function lsSet(k,v){ try { window.localStorage.setItem(k,v); } catch(e){ memStore[k]=v; } }
-function loadAnn(){ try { return JSON.parse(lsGet(JKEY)||'{}'); } catch(e){ return {}; } }
-function saveAnn(m){ lsSet(JKEY, JSON.stringify(m)); }
-function loadReviews(){ try { return JSON.parse(lsGet(RKEY)||'[]'); } catch(e){ return []; } }
+function lsSet(k,v){ try { window.localStorage.setItem(k,v); return true; } catch(e){ memStore[k]=v; return false; } }
+// The saved notes, or null when what is saved cannot be read. Nothing is ever written over that.
+function readNotes(){
+  try { const m=JSON.parse(lsGet(JKEY)||'{}'); return (m && typeof m==='object' && !Array.isArray(m)) ? m : null; }
+  catch(e){ return null; }
+}
+// Changes one note and leaves the rest as they are saved now, since another window may have
+// written some after this one loaded. Returns why it could not, or ''.
+function writeNote(id, note){
+  const notes=readNotes();
+  if(!notes) return 'The saved notes on this device cannot be read, so nothing was saved over them.';
+  if(note) notes[id]=note; else delete notes[id];
+  if(!lsSet(JKEY, JSON.stringify(notes))) return 'This browser refused to store the note. Copy the text before closing.';
+  ann=notes; return '';
+}
+// The review log, or null when it cannot be read, which is never written over either.
+function readReviews(){ try { const r=JSON.parse(lsGet(RKEY)||'[]'); return Array.isArray(r) ? r : null; } catch(e){ return null; } }
+function loadReviews(){ return readReviews() || []; }
 function saveReviews(a){ lsSet(RKEY, JSON.stringify(a)); }
 function loadStopPct(){ const v=+lsGet(SKEY); return (v && v>0) ? v : 50; }
-let ann = loadAnn();
+let ann = readNotes() || {};
 let stopPct = loadStopPct();   // auto 1R = stopPct% of entry premium (stop-loss basis)
 
 // ---------- state ----------
@@ -421,6 +436,8 @@ let fStatus='all', fStruct='', fSym='';
 let editing = null; // tradeId currently in modal
 
 // ---------- helpers ----------
+// Broker text, settings and notes go through esc() wherever they are put into HTML.
+const esc = (v) => String(v??'').replace(/[&<>"']/g, c=>'&#'+c.charCodeAt(0)+';');
 const fmt$ = (n) => (n<0?'-':'') + '$' + Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fmtT = (n) => { const a=Math.abs(n); return (n<0?'-':'')+'$'+(a>=1000?(a/1000).toFixed(1)+'k':a.toFixed(0)); };
 const fmtN = (n,d=2)=> (n==null||isNaN(n))?'—':Number(n).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -470,7 +487,8 @@ function viewTrades(){ return currentView==='ALL'? allTrades : allTrades.filter(
 function viewOpen(){ return currentView==='ALL'? allOpen : allOpen.filter(p=>p.account===currentView); }
 function isoWeekStart(s){ const d=new Date(s+'T00:00:00Z'); const day=d.getUTCDay(); d.setUTCDate(d.getUTCDate()+(day===0?-6:1-day)); return d.toISOString().slice(0,10); }
 function monthKey(s){ return s.slice(0,7); }
-function todayStr(){ return new Date().toISOString().slice(0,10); }
+function dayOf(d){ return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-'); }   // on this device's clock, not UTC
+function todayStr(){ return dayOf(new Date()); }
 
 // ---------- KPIs ----------
 function agg(ts){
@@ -506,7 +524,16 @@ function renderKpis(){
 
 // ---------- progress / review ----------
 function journaledCount(ts){ return ts.filter(t=>{ const x=ann[t.tradeId]; return x && (x.setup||x.notes||(x.mistakes&&x.mistakes.length)||x.grade||x.plan||x.emotion>0); }).length; }
+// Notes whose trade is not on the page. A trade's key changes when the broker reports another
+// leg of it later, and the note then waits under the old key.
+function unmatchedNotes(){ const shown=new Set(allTrades.map(t=>t.tradeId)); return Object.keys(ann).filter(id=>!shown.has(id)); }
+function renderNotesAlert(){
+  const lost=unmatchedNotes().filter(id=>(id.split('|')[3]||'')>=CONFIG.year).length;
+  document.getElementById('notes-alert').textContent = !readNotes() ? 'The saved notes on this device cannot be read. New notes will not be saved over them.'
+    : lost ? lost+(lost===1?' note matches':' notes match')+' no trade on this page. Export journal includes '+(lost===1?'it.':'them.') : '';
+}
 function renderProgress(){
+  renderNotesAlert();
   const ts=viewTrades(); const j=journaledCount(ts); const pct= ts.length? Math.round(j/ts.length*100):0;
   document.getElementById('prog-pct').textContent = j+' / '+ts.length+' ('+pct+'%)';
   document.getElementById('prog-bar').style.width = pct+'%';
@@ -527,7 +554,7 @@ function streak(dates){
   let s=0; const d=new Date(); d.setHours(0,0,0,0);
   for(let i=0;i<3650;i++){
     const w=new Date(d); w.setDate(w.getDate()-i);
-    const ws=w.toISOString().slice(0,10);
+    const ws=dayOf(w);
     if(set.has(ws)) s++;
     else if(i===0) continue;   // today not reviewed yet — don't break the streak
     else break;
@@ -555,7 +582,7 @@ function renderDiscipline(){
   const rows=Object.values(map).sort((a,b)=>a.pl-b.pl);
   const tb=document.querySelector('#mistake-table tbody'); tb.innerHTML='';
   if(!rows.length){ tb.innerHTML='<tr><td colspan="5" class="empty">No mistakes tagged yet — tag trades to quantify what behaviors cost you.</td></tr>'; }
-  rows.forEach(r=> tb.innerHTML += `<tr><td><span class="tag mis">${r.m}</span></td><td>${r.n}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td><td class="${cls(r.r)}">${fmtN(r.r,2)}R</td><td class="${cls(r.pl/r.n)}">${fmt$(r.pl/r.n)}</td></tr>`);
+  rows.forEach(r=> tb.innerHTML += `<tr><td><span class="tag mis">${esc(r.m)}</span></td><td>${r.n}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td><td class="${cls(r.r)}">${fmtN(r.r,2)}R</td><td class="${cls(r.pl/r.n)}">${fmt$(r.pl/r.n)}</td></tr>`);
   // grade GPA
   const gmap={A:4,B:3,C:2,D:1,F:0}; const graded=ts.filter(t=>ann[t.tradeId]&&ann[t.tradeId].grade);
   if(graded.length){ const gpa=graded.reduce((s,t)=>s+gmap[ann[t.tradeId].grade],0)/graded.length;
@@ -598,7 +625,7 @@ function renderPremium(){
   const sr=Object.values(sm).sort((a,b)=>b.c-a.c);
   const stb=document.querySelector('#capture-structure tbody'); stb.innerHTML='';
   if(!sr.length) stb.innerHTML='<tr><td colspan="5" class="empty">No credit trades in view.</td></tr>';
-  sr.forEach(r=>{ const cap=r.c>0?r.k/r.c*100:0; stb.innerHTML += `<tr><td>${r.s}</td><td>${r.n}</td><td>${fmtT(r.c)}</td><td class="${cls(r.k)}">${fmtT(r.k)}</td><td class="${cls(cap)}">${cap.toFixed(0)}%</td></tr>`; });
+  sr.forEach(r=>{ const cap=r.c>0?r.k/r.c*100:0; stb.innerHTML += `<tr><td>${esc(r.s)}</td><td>${r.n}</td><td>${fmtT(r.c)}</td><td class="${cls(r.k)}">${fmtT(r.k)}</td><td class="${cls(cap)}">${cap.toFixed(0)}%</td></tr>`; });
 }
 
 // ---------- Module 3: setup performance ----------
@@ -611,7 +638,7 @@ function fillPerf(id, rows){
   const tb=document.querySelector('#'+id+' tbody'); tb.innerHTML='';
   if(!rows.length){ tb.innerHTML='<tr><td colspan="7" class="empty">No data yet.</td></tr>'; return; }
   rows.forEach(r=>{ const pf=r.pf===Infinity?'∞':fmtN(r.pf,2);
-    tb.innerHTML += `<tr><td>${r.k}</td><td>${r.n}</td><td>${r.win.toFixed(0)}%</td><td class="${cls(r.exp)}">${fmt$(r.exp)}</td><td class="${r.r==null?'':cls(r.r)}">${r.r==null?'—':fmtN(r.r,2)}</td><td>${pf}</td><td class="${cls(r.net)}">${fmt$(r.net)}</td></tr>`; });
+    tb.innerHTML += `<tr><td>${esc(r.k)}</td><td>${r.n}</td><td>${r.win.toFixed(0)}%</td><td class="${cls(r.exp)}">${fmt$(r.exp)}</td><td class="${r.r==null?'':cls(r.r)}">${r.r==null?'—':fmtN(r.r,2)}</td><td>${pf}</td><td class="${cls(r.net)}">${fmt$(r.net)}</td></tr>`; });
 }
 function renderSetups(){
   fillPerf('structure-table', perfRows(t=>t.structure));
@@ -672,7 +699,7 @@ function renderCalendar(){
 function renderUnderlying(){
   const rows=perfRows(t=>t.underlying||'(other)');
   const tb=document.querySelector('#underlying-table tbody'); tb.innerHTML='';
-  rows.sort((a,b)=>a.net-b.net).forEach(r=> tb.innerHTML += `<tr><td><b>${r.k}</b></td><td>${r.n}</td><td>${r.win.toFixed(0)}%</td><td class="${cls(r.exp)}">${fmt$(r.exp)}</td><td class="${r.r==null?'':cls(r.r)}">${r.r==null?'—':fmtN(r.r,2)}</td><td class="${cls(r.net)}"><b>${fmt$(r.net)}</b></td></tr>`);
+  rows.sort((a,b)=>a.net-b.net).forEach(r=> tb.innerHTML += `<tr><td><b>${esc(r.k)}</b></td><td>${r.n}</td><td>${r.win.toFixed(0)}%</td><td class="${cls(r.exp)}">${fmt$(r.exp)}</td><td class="${r.r==null?'':cls(r.r)}">${r.r==null?'—':fmtN(r.r,2)}</td><td class="${cls(r.net)}"><b>${fmt$(r.net)}</b></td></tr>`);
 }
 function renderDow(){
   const order=['Mon','Tue','Wed','Thu','Fri']; const g={};
@@ -685,7 +712,7 @@ function renderDow(){
 function populateStructFilter(){
   const sel=document.getElementById('f-struct'); const cur=sel.value;
   const set=[...new Set(allTrades.map(t=>t.structure))].sort();
-  sel.innerHTML='<option value="">All structures</option>'+set.map(s=>`<option value="${s}">${s}</option>`).join('');
+  sel.innerHTML='<option value="">All structures</option>'+set.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('');
   sel.value=cur;
 }
 function isJournaled(t){ const x=ann[t.tradeId]; return !!(x&&(x.setup||x.notes||(x.mistakes&&x.mistakes.length)||x.grade||x.plan||x.emotion>0)); }
@@ -700,19 +727,19 @@ function renderJournalTable(){
     const x=ann[t.tradeId]||{}; const journaled=isJournaled(t);
     const sideTag = t.side==='Long'?'<span class="tag long">LONG</span>':'<span class="tag short">SHORT</span>';
     const sprd = t.is_spread?' <span class="tag spread">SPRD</span>':'';
-    const evt = t.exit_reason?` <span class="tag evt">${t.exit_reason}</span>`:'';
+    const evt = t.exit_reason?` <span class="tag evt">${esc(t.exit_reason)}</span>`:'';
     const cap = t.is_credit && t.entry_cash>0 ? (t.trade_pl/t.entry_cash*100).toFixed(0)+'%' : '—';
-    const grade = x.grade?`<span class="grade ${x.grade}">${x.grade}</span>`:'';
-    const emo = x.emotion>0? x.emotion : '';
-    const mis = (x.mistakes&&x.mistakes.length)? ` <span class="tag mis" title="${x.mistakes.join(', ')}">${x.mistakes.length}⚠</span>`:'';
-    tb.innerHTML += `<tr class="${journaled?'':'untouched'}" data-id="${t.tradeId}">`+
-      `<td>${t.exit_date}</td><td>${t.entry_date}</td><td>${t.market}</td>`+
-      `<td>${t.structure}${sprd}</td><td>${sideTag}${evt}</td><td>${fmtN(t.size,0)}</td>`+
+    const grade = x.grade?`<span class="grade ${esc(x.grade)}">${esc(x.grade)}</span>`:'';
+    const emo = x.emotion>0? +x.emotion : '';
+    const mis = (x.mistakes&&x.mistakes.length)? ` <span class="tag mis" title="${esc(x.mistakes.join(', '))}">${x.mistakes.length}⚠</span>`:'';
+    tb.innerHTML += `<tr class="${journaled?'':'untouched'}" data-id="${esc(t.tradeId)}">`+
+      `<td>${t.exit_date}</td><td>${t.entry_date}</td><td>${esc(t.market)}</td>`+
+      `<td>${esc(t.structure)}${sprd}</td><td>${sideTag}${evt}</td><td>${fmtN(t.size,0)}</td>`+
       `<td>${t.entry_dte==null?'—':t.entry_dte}</td><td>${t.bars_held}</td>`+
       `<td>${t.risk==null?'—':fmtT(t.risk)+(t.riskManual?'<span title="manual 1R" style="color:#6366f1">*</span>':'')}</td><td class="${t.r==null?'':cls(t.r)}">${t.r==null?'—':fmtN(t.r,2)+(t.riskManual?'<span title="manual 1R" style="color:#6366f1">*</span>':'')}</td>`+
       `<td class="${cls(t.trade_pl)}">${fmt$(t.trade_pl)}</td><td>${cap}</td>`+
       `<td>${grade}${mis}</td><td>${emo}</td>`+
-      `<td>${x.setup?`<span class="tag setup">${x.setup}</span>`:(journaled?'✎':'<span style="color:#f59e0b">add ▸</span>')}</td></tr>`;
+      `<td>${x.setup?`<span class="tag setup">${esc(x.setup)}</span>`:(journaled?'✎':'<span style="color:#f59e0b">add ▸</span>')}</td></tr>`;
   }
   document.getElementById('jcount').textContent = ts.length+' trades · '+journaledCount(viewTrades())+' journaled';
   tb.querySelectorAll('tr').forEach(tr=> tr.addEventListener('click', ()=> openEditor(tr.dataset.id)));
@@ -748,6 +775,7 @@ function openEditor(id){
   document.querySelectorAll('#m-grade button').forEach(b=>b.classList.toggle('on', b.dataset.g===x.grade));
   document.querySelectorAll('#m-plan button').forEach(b=>b.classList.toggle('on', b.dataset.p===x.plan));
   const rc=document.getElementById('m-rolled'); rc.dataset.on=x.rolled?'1':'0'; rc.classList.toggle('on', !!x.rolled);
+  document.getElementById('m-error').textContent='';
   document.getElementById('overlay').classList.add('open');
 }
 function closeEditor(){ document.getElementById('overlay').classList.remove('open'); editing=null; }
@@ -760,23 +788,30 @@ function saveEditor(){
     mistakes, grade: gradeBtn?gradeBtn.dataset.g:'', plan: planBtn?planBtn.dataset.p:'',
     emotion: emo, pop: +document.getElementById('m-pop').value||0, risk: +document.getElementById('m-risk').value||0,
     rolled: document.getElementById('m-rolled').dataset.on==='1', ts: Date.now() };
-  ann[editing]=obj; saveAnn(ann); ensureReviewed('daily'); closeEditor(); renderAll();
+  if(finishEdit(obj)) logReview('daily');
 }
-function clearEditor(){ if(!editing) return; delete ann[editing]; saveAnn(ann); closeEditor(); renderAll(); }
+function clearEditor(){ if(editing) finishEdit(null); }
+function finishEdit(note){
+  const problem=writeNote(editing, note);
+  document.getElementById('m-error').textContent=problem;
+  if(problem) return false;   // the editor stays open with the text still in it
+  closeEditor(); renderAll(); return true;
+}
 
 // ---------- orchestration ----------
 // ===================== merged from P/L dashboard =====================
 function renderRealizedKpis(){
   const ts=viewTrades();
-  const ytd=ts.reduce((s,t)=>s+t.trade_pl,0);
-  const tStr=todayStr(); const mKey=tStr.slice(0,7); const wkStart=isoWeekStart(tStr);
+  const tStr=todayStr(); const year=tStr.slice(0,4);
+  const ytd=ts.filter(t=>t.exit_date.slice(0,4)===year).reduce((s,t)=>s+t.trade_pl,0);
+  const mKey=tStr.slice(0,7); const wkStart=isoWeekStart(tStr);
   const mtd=ts.filter(t=>monthKey(t.exit_date)===mKey).reduce((s,t)=>s+t.trade_pl,0);
   const wtd=ts.filter(t=>t.exit_date>=wkStart).reduce((s,t)=>s+t.trade_pl,0);
   const gains=ts.filter(t=>t.trade_pl>0).reduce((s,t)=>s+t.trade_pl,0);
   const losses=ts.filter(t=>t.trade_pl<0).reduce((s,t)=>s+t.trade_pl,0);
   const wins=ts.filter(t=>t.trade_pl>0).length, losers=ts.filter(t=>t.trade_pl<0).length;
   const openPrem=viewOpen().reduce((s,p)=>s+(p.cash_basis||0),0);
-  setKpi('kpi-ytd', fmt$(ytd), classify(ytd));
+  setKpi('kpi-ytd', fmt$(ytd), classify(ytd), 'Closed in '+year);
   setKpi('kpi-mtd', fmt$(mtd), classify(mtd), mKey);
   setKpi('kpi-wtd', fmt$(wtd), classify(wtd), 'Week of '+wkStart);
   setKpi('kpi-gains', fmtT(gains)+' / '+fmtT(losses), classify(gains+losses), wins+' winners · '+losers+' losers');
@@ -823,7 +858,7 @@ function renderReportHeader(){
   const from=dates[0]||'—', to=dates[dates.length-1]||'—';
   const nS=ts.filter(t=>t.is_spread).length, nSingle=ts.length-nS, ev=ts.filter(t=>t.exit_reason).length;
   document.getElementById('report-header').innerHTML =
-    `Account: <b>${currentView==='ALL'?'Combined ('+Object.keys(ACCOUNTS).join(' + ')+')':currentView}</b> &nbsp;|&nbsp; Period: ${from} → ${to} &nbsp;|&nbsp; ${ts.length} closed trades (${nS} spreads, ${nSingle} singles)`+(ev?` &nbsp;|&nbsp; ${ev} assigned/exercised/expired`:'');
+    `Account: <b>${currentView==='ALL'?esc('Combined ('+Object.keys(ACCOUNTS).join(' + ')+')'):esc(currentView)}</b> &nbsp;|&nbsp; Period: ${from} → ${to} &nbsp;|&nbsp; ${ts.length} closed trades (${nS} spreads, ${nSingle} singles)`+(ev?` &nbsp;|&nbsp; ${ev} assigned/exercised/expired`:'');
 }
 function renderDailyChart(){
   const ts=viewTrades(); const byDateAcct={};
@@ -836,7 +871,7 @@ function renderDailyChart(){
     options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt$(c.parsed.y)}}},
       scales:{x:{stacked:true,ticks:{maxRotation:0,autoSkip:true,font:{size:9}},grid:{display:false}},y:{stacked:true,ticks:{callback:v=>fmtT(v)},grid:{color:'#f3f4f6'}}}}});
   const lg=document.getElementById('chart-legend');
-  lg.innerHTML= showBoth? Object.keys(ACCOUNTS).map(a=>`<span><span class="dot" style="background:${ACCOUNT_COLORS[a]}"></span>${a}</span>`).join('') : '';
+  lg.innerHTML= showBoth? Object.keys(ACCOUNTS).map(a=>`<span><span class="dot" style="background:${esc(ACCOUNT_COLORS[a])}"></span>${esc(a)}</span>`).join('') : '';
 }
 function renderMonthlyGrid(){
   const ts=viewTrades(); const byYM={};
@@ -858,14 +893,14 @@ function renderDaily(){
   for(const t of ts){ const k=t.exit_date+'|'+t.account; (map[k]=map[k]||{date:t.exit_date,account:t.account,pl:0,n:0}); map[k].pl+=t.trade_pl; map[k].n++; }
   const rows=Object.values(map).sort((a,b)=> b.date.localeCompare(a.date)||a.account.localeCompare(b.account));
   const tb=document.querySelector('#daily-table tbody'); tb.innerHTML='';
-  rows.forEach(r=> tb.innerHTML+=`<tr><td>${r.date}</td><td>${r.account}</td><td>${r.n}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td></tr>`);
+  rows.forEach(r=> tb.innerHTML+=`<tr><td>${r.date}</td><td>${esc(r.account)}</td><td>${r.n}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td></tr>`);
 }
 function renderOpen(){
   const ps=viewOpen().slice().sort((a,b)=> a.cash_basis-b.cash_basis);
   const tb=document.querySelector('#open-table tbody'); tb.innerHTML='';
   if(!ps.length){ tb.innerHTML='<tr><td colspan="5" class="empty">No open positions</td></tr>'; }
-  ps.forEach(p=>{ const type=p.is_spread?`<span class="tag spread">${(p.spread_type||'Spread')}</span>`:'Single';
-    tb.innerHTML+=`<tr><td>${p.description}</td><td>${type}</td><td>${fmtN(p.contracts,0)}</td><td>${p.opened}</td><td class="${cls(p.cash_basis)}">${fmt$(p.cash_basis)}</td></tr>`; });
+  ps.forEach(p=>{ const type=p.is_spread?`<span class="tag spread">${esc(p.spread_type||'Spread')}</span>`:'Single';
+    tb.innerHTML+=`<tr><td>${esc(p.description)}</td><td>${type}</td><td>${fmtN(p.contracts,0)}</td><td>${p.opened}</td><td class="${cls(p.cash_basis)}">${fmt$(p.cash_basis)}</td></tr>`; });
   const net=ps.reduce((s,p)=>s+p.cash_basis,0);
   document.getElementById('open-note').textContent = ps.length? `Net open cash basis: ${fmt$(net)} (credit positive, debit negative).`:'';
 }
@@ -873,7 +908,7 @@ function renderTop(){
   const ts=viewTrades().slice();
   const winners=ts.filter(t=>t.trade_pl>0).sort((a,b)=>b.trade_pl-a.trade_pl).slice(0,10);
   const losers=ts.filter(t=>t.trade_pl<0).sort((a,b)=>a.trade_pl-b.trade_pl).slice(0,10);
-  const fill=(id,rows)=>{ const tb=document.querySelector('#'+id+' tbody'); tb.innerHTML=''; if(!rows.length){tb.innerHTML='<tr><td colspan="3" class="empty">none</td></tr>';} rows.forEach(t=> tb.innerHTML+=`<tr><td>${t.exit_date}</td><td>${t.market}${t.is_spread?' <span class="tag spread">SPRD</span>':''}</td><td class="${cls(t.trade_pl)}">${fmt$(t.trade_pl)}</td></tr>`); };
+  const fill=(id,rows)=>{ const tb=document.querySelector('#'+id+' tbody'); tb.innerHTML=''; if(!rows.length){tb.innerHTML='<tr><td colspan="3" class="empty">none</td></tr>';} rows.forEach(t=> tb.innerHTML+=`<tr><td>${t.exit_date}</td><td>${esc(t.market)}${t.is_spread?' <span class="tag spread">SPRD</span>':''}</td><td class="${cls(t.trade_pl)}">${fmt$(t.trade_pl)}</td></tr>`); };
   fill('top-winners',winners); fill('top-losers',losers);
 }
 
@@ -923,11 +958,11 @@ function renderOpenRisk(){
   const allRows=computeOpenRisk(allLive, allOpenLots, todayStr());
   let rows=currentView==='ALL'? allRows : allRows.filter(r=>r.account===currentView);
   rows.forEach(r=>{ const fl=r.flagged?'<span class="tag warn">⚠ &gt;7d &amp; red</span>':'';
-    tb.innerHTML+=`<tr class="${r.flagged?'flagged':''}"><td>${r.structure}</td><td>${r.account}</td><td>${r.opened||'—'}</td><td>${r.days==null?'—':r.days}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td><td>${fl}</td></tr>`; });
+    tb.innerHTML+=`<tr class="${r.flagged?'flagged':''}"><td>${esc(r.structure)}</td><td>${esc(r.account)}</td><td>${r.opened||'—'}</td><td>${r.days==null?'—':r.days}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td><td>${fl}</td></tr>`; });
   const nf=rows.filter(r=>r.flagged).length, tot=rows.reduce((s,r)=>s+r.pl,0);
   note.innerHTML=`${rows.length} open structures · net unrealized <b class="${cls(tot)}">${fmt$(tot)}</b> · <b>${nf}</b> flagged (open &gt;7 days &amp; underwater). Live marks may lag real-time; grouped by underlying/expiry/type.`;
   const gf=allRows.filter(r=>r.flagged);
-  if(gf.length){ alertEl.style.display='block'; alertEl.innerHTML='⚠ '+gf.length+' open '+(gf.length===1?'structure is':'structures are')+' past 7 days and underwater — '+gf.slice(0,4).map(r=>r.structure+' ('+r.days+'d, '+fmt$(r.pl)+')').join(' · ')+(gf.length>4?' …':''); }
+  if(gf.length){ alertEl.style.display='block'; alertEl.innerHTML='⚠ '+gf.length+' open '+(gf.length===1?'structure is':'structures are')+' past 7 days and underwater — '+gf.slice(0,4).map(r=>esc(r.structure)+' ('+r.days+'d, '+fmt$(r.pl)+')').join(' · ')+(gf.length>4?' …':''); }
   else alertEl.style.display='none';
 }
 
@@ -952,14 +987,15 @@ document.querySelectorAll('#m-grade button').forEach(b=> b.addEventListener('cli
 document.querySelectorAll('#m-plan button').forEach(b=> b.addEventListener('click',()=>{ const on=b.classList.contains('on'); document.querySelectorAll('#m-plan button').forEach(x=>x.classList.remove('on')); if(!on)b.classList.add('on'); }));
 document.getElementById('m-rolled').addEventListener('click',function(){ const on=this.dataset.on==='1'; this.dataset.on=on?'0':'1'; this.classList.toggle('on',!on); });
 document.getElementById('m-save').addEventListener('click',saveEditor);
+window.addEventListener('storage',e=>{ if(e.key===JKEY){ ann=readNotes()||{}; renderAll(); } });   // another window saved a note
 document.getElementById('m-cancel').addEventListener('click',closeEditor);
 document.getElementById('m-risk-pct').addEventListener('input',function(){ const prem=curEditPrem(); const d=Math.round((+this.value)/100*prem); document.getElementById('m-risk').value = d>0?d:''; updateRiskLbl(); });
 document.getElementById('m-risk').addEventListener('input',function(){ const prem=curEditPrem(); const d=+this.value||0; if(d>0&&prem>0) document.getElementById('m-risk-pct').value=Math.max(10,Math.min(300,Math.round(d/prem*100))); updateRiskLbl(); });
 document.getElementById('m-clear').addEventListener('click',clearEditor);
 document.getElementById('overlay').addEventListener('click',e=>{ if(e.target.id==='overlay') closeEditor(); });
 document.getElementById('journal-next').addEventListener('click',()=>{ const next=viewTrades().slice().sort((a,b)=>b.exit_date.localeCompare(a.exit_date)).find(t=>!isJournaled(t)); if(next) openEditor(next.tradeId); else alert('All trades in view are journaled. 🎉'); });
-function reviewDate(r){ return (r && r.at) ? String(r.at).slice(0,10) : (typeof r==='string' ? r.slice(0,10) : ''); }
-function ensureReviewed(type){ const r=loadReviews(); const today=new Date().toISOString().slice(0,10); if(!r.some(x=>x && x.type===type && reviewDate(x)===today)){ r.push({type, at:new Date().toISOString()}); saveReviews(r); } }
+function reviewDate(r){ const at=String((r && r.at) || (typeof r==='string' ? r : '')); return at.length>10 ? dayOf(new Date(at)) : at; }
+function ensureReviewed(type){ const r=readReviews(); if(r && !r.some(x=>x && x.type===type && reviewDate(x)===todayStr())){ r.push({type, at:new Date().toISOString()}); saveReviews(r); } }
 function logReview(type){ ensureReviewed(type); renderProgress(); }
 // a deeper review covers the lighter cadences: monthly => weekly + daily; weekly => daily
 function logReviewCascade(type){
@@ -975,6 +1011,7 @@ document.getElementById('log-monthly').addEventListener('click',()=>logReviewCas
 document.getElementById('export-btn').addEventListener('click',()=>{
   const rows=[['account','market','structure','side','size','entry_date','exit_date','entry_dte','bars_held','risk','r_multiple','trade_pl','setup','mistakes','emotion','grade','followed_plan','pop','rolled','notes']];
   for(const t of allTrades){ const x=ann[t.tradeId]||{}; rows.push([t.account,t.market,t.structure,t.side,t.size,t.entry_date,t.exit_date,t.entry_dte,t.bars_held,t.risk==null?'':t.risk.toFixed(2),t.r==null?'':t.r.toFixed(3),t.trade_pl,x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
+  for(const id of unmatchedNotes()){ const x=ann[id]; const [account,market,entry,exit,side,size]=id.split('|'); rows.push([account,market,'note with no matching trade',side,(size||'').split('#')[0],entry,exit,'','','','','',x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
   const csv=rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
   const blob=new Blob([csv],{type:'text/csv'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='options-trade-journal.csv'; a.click(); URL.revokeObjectURL(url);
 });
@@ -1009,31 +1046,45 @@ function extractArray(resp, prop){
   }
   return null;
 }
+// One account's open positions at current prices, or null when the reply cannot replace the
+// prices on screen: it failed, it has no price for a position, or it is empty while the history
+// still shows open lots.
+async function fetchPrices(label, id, openLots){
+  try {
+    const arr=extractArray(await window.cowork.callMcpTool('mcp__snaptrade__snaptrade_get_option_positions',{account_id:id}),'option_positions');
+    if(!arr || (!arr.length && openLots.length)) return null;
+    const rows=[];
+    for(const p of arr){ const os=(p.symbol&&p.symbol.option_symbol)||p.option_symbol||{}; if(!os.ticker) continue;
+      if([p.units,p.price,p.average_purchase_price].some(v=>v==null||v===''||isNaN(v))) return null;
+      const units=+p.units, price=+p.price, avg=+p.average_purchase_price;
+      rows.push({account:label, ticker:os.ticker, underlying:(os.underlying_symbol||{}).symbol||'', expiry:os.expiration_date, kind:os.option_type, strike:os.strike_price, units, price, avg, pl:posPL(price,avg,units)});
+    }
+    return rows;
+  } catch(e){ console.warn('[positions]',label,e); return null; }
+}
 async function refreshFromSnaptrade(){
   const status=document.getElementById('status'); const btn=document.getElementById('refresh-btn');
-  if(typeof window==='undefined'||!window.cowork||!window.cowork.callMcpTool) return;
-  btn.disabled=true; status.innerHTML='Fetching from SnapTrade…';
+  if(!window.cowork||!window.cowork.callMcpTool) return;
+  btn.disabled=true; status.textContent='Fetching from SnapTrade…';
   try{
-    const merged=[], mergedOpen=[], mergedLots=[], live=[];
+    const merged=[], mergedOpen=[], mergedLots=[], live=[], stale=[];
     for(const [label,id] of Object.entries(ACCOUNTS)){
-      status.innerHTML='Fetching '+label+'…';
+      status.textContent='Fetching '+label+'…';
       const resp=await window.cowork.callMcpTool('mcp__snaptrade__snaptrade_get_activities',{account_id:id});
       const parsed=parseActivitiesResponse(resp,label);
-      const out=OptionsEngine.buildTrades(parsed.activities,label,{year:CONFIG.year});
-      merged.push(...out.trades); mergedOpen.push(...out.openPositions); mergedLots.push(...(out.openLots||[]));
-      try {
-        status.innerHTML='Marks '+label+'…';
-        const pr=await window.cowork.callMcpTool('mcp__snaptrade__snaptrade_get_option_positions',{account_id:id});
-        const arr=extractArray(pr,'option_positions')||[];
-        for(const p of arr){ const os=(p.symbol&&p.symbol.option_symbol)||p.option_symbol||{}; if(!os.ticker) continue;
-          const units=+p.units||0, price=+p.price||0, avg=+p.average_purchase_price||0;
-          live.push({account:label, ticker:os.ticker, underlying:(os.underlying_symbol||{}).symbol||'', expiry:os.expiration_date, kind:os.option_type, strike:os.strike_price, units, price, avg, pl:posPL(price,avg,units)});
-        }
-      } catch(e){ console.warn('[positions]',label,e); }
+      if(!parsed.activities.length && allTrades.some(t=>t.account===label)) throw new Error('empty history for '+label);
+      const out=OptionsEngine.buildTrades(parsed.activities,label,{today:todayStr(),year:CONFIG.year});
+      merged.push(...out.trades); mergedOpen.push(...out.openPositions); mergedLots.push(...out.openLots);
+      status.textContent='Prices '+label+'…';
+      const prices=await fetchPrices(label,id,out.openLots);
+      if(!prices) stale.push(label);
+      live.push(...(prices||allLive.filter(p=>p.account===label)));
     }
-    allTrades=merged.map(enrich); assignIds(allTrades); allOpen=mergedOpen; allOpenLots=mergedLots; if(live.length) allLive=live; else console.warn('[positions] no live marks parsed; keeping snapshot marks'); renderAll();
-    status.innerHTML='<span class="ok">●</span> Live — refreshed '+new Date().toLocaleString();
-  }catch(err){ console.error('[refresh]',err); status.innerHTML='<span class="err">●</span> Refresh failed — showing seed ('+(err.message||'error')+')'; }
+    allTrades=merged.map(enrich); assignIds(allTrades); allOpen=mergedOpen; allOpenLots=mergedLots; allLive=live; renderAll();
+    status.innerHTML= stale.length
+      ? '<span class="err">●</span> Trades refreshed '+esc(new Date().toLocaleString())+', but prices are old for '+esc(stale.join(', '))
+      : '<span class="ok">●</span> Live — refreshed '+esc(new Date().toLocaleString());
+  }catch(err){ console.error('[refresh]',err); status.innerHTML='<span class="err">●</span> Refresh failed, so the trades from before are still shown ('+esc(err.message||'error')+')'; }
   finally{ btn.disabled=false; }
 }
 document.getElementById('refresh-btn').addEventListener('click',refreshFromSnaptrade);
@@ -1042,7 +1093,11 @@ document.getElementById('refresh-btn').addEventListener('click',refreshFromSnapt
 document.getElementById('setup-list').innerHTML = SETUPS.map(s=>`<option value="${s}">`).join('');
 
 // init
-function setSeedStatus(){ const d=allTrades.map(t=>t.exit_date).sort(); document.getElementById('status').innerHTML='Snapshot '+(seed.snapshot_asof||'—')+' (trades through '+(d.length?d[d.length-1]:'—')+') · refreshing…'; }
+function setSeedStatus(){
+  const last=allTrades.map(t=>t.exit_date).sort().pop()||'—'; const canRefresh=!!(window.cowork&&window.cowork.callMcpTool);
+  document.getElementById('refresh-btn').disabled=!canRefresh;
+  document.getElementById('status').textContent='Snapshot '+(seed.snapshot_asof||'—')+' (trades through '+last+') · '+(canRefresh?'refreshing…':'Refresh works only in the Claude desktop app');
+}
 setSeedStatus(); renderAll(); refreshFromSnaptrade();
 </script>
 </body>
