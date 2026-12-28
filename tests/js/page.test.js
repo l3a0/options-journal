@@ -124,7 +124,7 @@ test('text from the broker, the settings and the notes cannot become part of the
     '#report-header', '#chart-legend', '#f-struct'];
   for (const place of drawn) {
     assert.ok(page.node(place), `${place} is not on the page`);
-    assert.doesNotMatch(page.html(place), /<img|"'/, place);
+    assert.doesNotMatch(page.html(place), /<img|"'|"&#39;|&#34;'/, place);
   }
   assert.match(page.html('#journal-table tbody'), /&#60;img/);
   page.run('allTrades=[]; allOpenLots=[]');
@@ -183,6 +183,26 @@ test('opening a note and saving it untouched changes nothing in it', () => {
   assert.deepEqual({ ...saved(page)[KEY], ts: 0 }, { ...full, emotion: 2, ts: 0 });
 });
 
+test('a click outside the editor does not close it', () => {
+  // Dragging to select text and letting go outside the box counts as one.
+  const page = openPage(PAGE);
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  page.node('#overlay').fire('click');
+  assert.ok(page.node('#overlay').classList.contains('open'));
+  page.node('#m-cancel').fire('click');
+  assert.ok(!page.node('#overlay').classList.contains('open'));
+});
+
+test('the editor opens on the stored note, not on what this window remembers', () => {
+  const first = openPage(PAGE, { storage: withNotes({ [KEY]: NOTE }) });
+  const newer = { ...NOTE, notes: 'from the other window' };
+  first.kept[NOTES] = JSON.stringify({ [KEY]: newer });
+  first.run(`openEditor(${JSON.stringify(KEY)})`);
+  assert.equal(first.node('#m-notes').value, 'from the other window');
+  first.node('#m-save').fire('click');
+  assert.equal(saved(first)[KEY].notes, 'from the other window');
+});
+
 test('a second window does not undo the first window\'s notes', () => {
   const kept = {};
   const [first, second] = [openPage(PAGE, { kept }), openPage(PAGE, { kept })];
@@ -219,10 +239,13 @@ test('with storage switched off the page says so', () => {
 });
 
 test('a review the browser refuses to store says so', () => {
-  const page = openPage(PAGE, { full: true });
-  page.run("logReviewCascade('daily')");
-  assert.match(page.node('#notes-alert').textContent, /refused to store the review/);
-  assert.equal(page.node('#last-review').textContent, 'never');
+  const today = JSON.stringify([{ type: 'daily', at: '2026-12-18T13:00:00Z' }]);
+  for (const [type, log] of [['daily', '[]'], ['weekly', today], ['monthly', today]]) {
+    const page = openPage(PAGE, { full: true, storage: { [REVIEWS]: log } });
+    page.run(`logReviewCascade('${type}')`);
+    assert.match(page.node('#notes-alert').textContent, /refused to store the review/, type);
+    assert.equal(page.node(`#rev-${type}`).textContent, 'never');
+  }
 });
 
 for (const broken of ['{"half":', '[]', 'null', '7']) {
@@ -280,6 +303,15 @@ test('a review is logged once a day, and a monthly one covers the shorter ones',
   page.run("logReviewCascade('monthly')");
   assert.equal(logged(), 'daily,monthly,weekly');
   assert.equal(page.node('#last-review').textContent, '2026-12-18');
+});
+
+test('a review warning goes away once a review can be stored', () => {
+  const page = openPage(PAGE, { full: true });
+  page.run("logReviewCascade('daily')");
+  assert.notEqual(page.node('#notes-alert').textContent, '');
+  page.makeRoom();
+  page.run("logReviewCascade('daily')");
+  assert.equal(page.node('#notes-alert').textContent, '');
 });
 
 test('a review counts for the local day, and an unreadable log is left alone', () => {
@@ -358,7 +390,7 @@ for (const [what, spoil] of Object.entries(failures)) {
     const before = mine;
     assert.equal(theirs.length, 1);
     assert.deepEqual(page.get('allLive'), before);
-    assert.match(page.text('#status'), /some prices are old for Account A/);
+    assert.match(page.text('#status'), /some prices are missing or old for Account A/);
     assert.doesNotMatch(page.text('#status'), /Live/);
   });
 }
@@ -373,7 +405,14 @@ test('a position with no price keeps its old one, and the others move', async ()
   const after = page.get('allLive');
   assert.deepEqual(after[0], before[0]);
   assert.deepEqual(after.slice(1).map((p) => p.price), before.slice(1).map((p) => p.price + 1));
-  assert.match(page.text('#status'), /some prices are old for Account A/);
+  assert.match(page.text('#status'), /some prices are missing or old for Account A/);
+});
+
+test('an open position the reply leaves out is not called live', async () => {
+  const page = openPage(PAGE);
+  await refresh(page, (reply) => (
+    reply.option_positions ? { ...reply, option_positions: reply.option_positions.slice(1) } : reply));
+  assert.match(page.text('#status'), /some prices are missing or old for Account A/);
 });
 
 test('a position with no name is left out and not called live', async () => {
@@ -383,7 +422,7 @@ test('a position with no name is left out and not called live', async () => {
     return reply;
   });
   assert.equal(page.get('allLive').length, 6);
-  assert.match(page.text('#status'), /some prices are old for Account A/);
+  assert.match(page.text('#status'), /some prices are missing or old for Account A/);
 });
 
 test('an empty history does not clear an account that only has open positions', async () => {
@@ -397,7 +436,14 @@ test('an empty history does not clear an account that only has open positions', 
 test('a history that lost trades is not called live', async () => {
   const page = openPage(PAGE);
   await refresh(page, (reply) => (reply.activities ? { ...reply, activities: reply.activities.slice(0, 90) } : reply));
-  assert.match(page.text('#status'), /but with \d+ fewer closed trades than before/);
+  assert.match(page.text('#status'), /the history is shorter than before/);
+  await refresh(page, (reply) => { // asking again does not make it whole
+    if (reply.activities) return { ...reply, activities: reply.activities.slice(0, 90) };
+    return { ...reply, option_positions: reply.option_positions.slice(0, 1) };
+  });
+  assert.match(page.text('#status'), /the history is shorter than before.*, and some prices are missing or old for Account A/);
+  await refresh(page);
+  assert.match(page.text('#status'), /Live/);
 });
 
 test('a failed or empty history says so and keeps the trades on screen', async () => {

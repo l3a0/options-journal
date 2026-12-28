@@ -55,6 +55,10 @@ def test_no_file_holds_private_data():
         "arn:aws:iam::" + "123456789012:role/x",
         "/System/Volumes/Data/Users" + "/someone/trades",
         "file:///Users" + "/someone/trades",
+        "computer:///sessions" + "/some-name/page",
+        "file:///System/Volumes/Data/Users" + "/someone/trades",
+        "sqlite:////Users" + "/someone/trades",
+        "$ROOT//home" + "/someone/trades",
         f"{REAL}1 270115C00200000",
         f"SOLD -2 {REAL} 100 15 JAN 27 250 CALL @3.10",
         f"{REAL} 100 (Weeklys) 15 JAN 27 250 PUT",
@@ -224,6 +228,19 @@ def test_a_leak_cleaned_off_the_remote_is_not_let_back(repo):
     # Someone else puts the branch back, and this clone still remembers the leak as public.
     subprocess.run(["git", "update-ref", "refs/heads/main", "main~1"], cwd=repo.public, check=True)
     assert "Stopped" in repo.check()
+
+
+def test_a_clone_behind_the_remote_is_told_to_fetch(repo, tmp_path):
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", repo.public, other], check=True)
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    make = ["commit", "-q", "--allow-empty", "-m", "x"]
+    subprocess.run(["git", *who, *make], cwd=other, check=True)
+    subprocess.run(["git", "push", "-q"], cwd=other, check=True)
+    repo.commit("fine")
+    assert repo.check() == ""
+    repo.commit("add", text=f"{REAL} 220P")
+    assert "run git fetch" in repo.check()
 
 
 def test_a_remote_that_does_not_answer_stops_the_push(repo):

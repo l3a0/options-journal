@@ -28,7 +28,7 @@ function element(id) {
       toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c)),
     },
     addEventListener(kind, act) { heard[kind] = act; },
-    fire(kind) { (heard[kind] || this[`on${kind}`]).call(this, { target: this }); },
+    fire(kind) { (heard[kind] || this[`on${kind}`])?.call(this, { target: this }); },
     removeChild() {}, remove() {}, setAttribute() {}, click() {},
     getAttribute: () => null, getContext: () => ({}),
     appendChild(child) { this.added.push(child); },
@@ -45,7 +45,7 @@ function openPage(file, { storage = {}, kept = { ...storage }, cowork, now = '20
     const id = /^#([\w-]+)/.exec(selector)[1];
     if (!html.includes(`id="${id}"`)) return null;
     if (/\.on$/.test(selector)) return all(selector)[0] ?? null;
-    return (nodes[selector] ??= element(selector));
+    return (nodes[selector] ??= element(selector.replace(/^#/, '')));
   };
   const all = (selector) => {
     if (selector === '#tabs .tab') return [at('#tab-all'), ...at('#tabs').added];
@@ -85,7 +85,7 @@ function openPage(file, { storage = {}, kept = { ...storage }, cowork, now = '20
   const text = (selector) => (at(selector).innerHTML || at(selector).textContent)
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   return {
-    window, kept, text, all,
+    window, kept, makeRoom: () => { full = false; }, text, all,
     seed: JSON.parse(data('seed-data')),
     config: JSON.parse(data('journal-config')),
     run: (code) => vm.runInContext(code, window),

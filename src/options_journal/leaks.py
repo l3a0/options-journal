@@ -44,7 +44,7 @@ SHAPES = {
         r"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I
     ),
     "a path on someone's machine": re.compile(
-        r"(?:(?<![\w./])|(?<=file://))(?:/[\w.-]+)*/(?:Users|home|sessions)/[\w.-]+"
+        r"(?:(?<![\w./])|(?<=//)|(?<=/)(?=/(?:Users|home|sessions)/))(?:/[\w.-]+)*/(?:Users|home|sessions)/[\w.-]+"
     ),
     "an AWS key": re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     "an AWS account number": re.compile(r"\barn:aws[\w-]*:[\w-]*:[\w-]*:\d{12}\b"),
@@ -119,6 +119,7 @@ def check_push(updates, words, *, url, repo="."):
     theirs = "".join(line.split()[0] + "\n" for line in text("ls-remote", url).splitlines())
     known = git("cat-file", "--batch-check=%(objectname)", input=theirs.encode()).decode()
     published = [f"^{line}" for line in known.splitlines() if not line.endswith("missing")]
+    behind = "missing" in known
     found, checked = [], set()
     for update in updates:
         _, local, remote_ref, _ = update.rsplit(" ", 3)
@@ -145,6 +146,8 @@ def check_push(updates, words, *, url, repo="."):
             for name in sorted(set(filter(None, names))):
                 content = git("show", f"{commit}:{name}")
                 found += [f"{commit[:9]} {leak}" for leak in check_file(name, content, words)]
+    if found and behind:
+        found.append("the remote has commits this clone lacks, so run git fetch and try again")
     return found
 
 

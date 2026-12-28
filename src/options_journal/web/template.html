@@ -1001,14 +1001,15 @@ document.getElementById('journal-next').addEventListener('click',()=>{ const nex
 function reviewDate(r){ const at=String((r && r.at) || (typeof r==='string' ? r : '')); return at.length>10 ? dayOf(new Date(at)) : at; }
 let reviewProblem = '';   // why the last review could not be logged
 function ensureReviewed(type){
-  const r=readReviews(); reviewProblem='';
+  const r=readReviews();
   if(!r || r.some(x=>x && x.type===type && reviewDate(x)===todayStr())) return;
   r.push({type, at:new Date().toISOString()});
   if(!lsSet(RKEY, JSON.stringify(r))) reviewProblem='This browser refused to store the review.';
 }
-function logReview(type){ ensureReviewed(type); renderProgress(); }
+function logReview(type){ reviewProblem=''; ensureReviewed(type); renderProgress(); }
 // a deeper review covers the lighter cadences: monthly => weekly + daily; weekly => daily
 function logReviewCascade(type){
+  reviewProblem='';
   if(type==='monthly'){ ensureReviewed('monthly'); ensureReviewed('weekly'); ensureReviewed('daily'); }
   else if(type==='weekly'){ ensureReviewed('weekly'); ensureReviewed('daily'); }
   else ensureReviewed('daily');
@@ -1056,6 +1057,7 @@ function extractArray(resp, prop){
   }
   return null;
 }
+const tight=(ticker)=>String(ticker||'').replace(/\s+/g,'');
 // One account's open positions at current prices. A position the reply has no price for keeps the
 // row on screen. `old` says some prices are not current. All of them stay when the call fails, or
 // when the reply is empty while the history still shows open lots.
@@ -1070,9 +1072,14 @@ async function fetchPrices(label, id, openLots){
       const units=+p.units, price=+p.price, avg=+p.average_purchase_price;
       rows.push({account:label, ticker:os.ticker, underlying:(os.underlying_symbol||{}).symbol||'', expiry:os.expiration_date, kind:os.option_type, strike:os.strike_price, units, price, avg, pl:posPL(price,avg,units)});
     }
+    const priced=new Set(arr.map(p=>tight(((p.symbol&&p.symbol.option_symbol)||p.option_symbol||{}).ticker)));
+    if(openLots.some(l=>!priced.has(tight(l.ticker)))) old=true;   // sold today, or left out of the reply
     return {rows, old};
   } catch(e){ console.warn('[positions]',label,e); return {rows:before, old:true}; }
 }
+// Used to spot a history that came back short. Closed contracts only ever grow, while a trade count falls when a late leg joins two trades.
+const closedContracts=(ts)=>ts.reduce((n,t)=>n+t.size*(t.is_spread?2:1),0);
+let mostClosed=closedContracts(allTrades);
 async function refreshFromSnaptrade(){
   const status=document.getElementById('status'); const btn=document.getElementById('refresh-btn');
   if(!window.cowork||!window.cowork.callMcpTool) return;
@@ -1091,12 +1098,15 @@ async function refreshFromSnaptrade(){
       if(prices.old) stale.push(label);
       live.push(...prices.rows);
     }
-    const fewer=allTrades.length-merged.length;
     allTrades=merged.map(enrich); assignIds(allTrades); allOpen=mergedOpen; allOpenLots=mergedLots; allLive=live; renderAll();
-    status.innerHTML= stale.length
-      ? '<span class="err">●</span> Trades refreshed '+esc(new Date().toLocaleString())+', but some prices are old for '+esc(stale.join(', '))
-      : fewer>0 ? '<span class="err">●</span> Refreshed '+esc(new Date().toLocaleString())+', but with '+fewer+' fewer closed trades than before'
-      : '<span class="ok">●</span> Live — refreshed '+esc(new Date().toLocaleString());
+    const doubts=[];
+    if(closedContracts(allTrades)<mostClosed) doubts.push('the history is shorter than before, so trades are missing');
+    if(stale.length) doubts.push('some prices are missing or old for '+stale.join(', '));
+    mostClosed=Math.max(mostClosed, closedContracts(allTrades));
+    const when=esc(new Date().toLocaleString());
+    status.innerHTML= doubts.length
+      ? '<span class="err">●</span> Refreshed '+when+', but '+esc(doubts.join(', and '))
+      : '<span class="ok">●</span> Live — refreshed '+when;
   }catch(err){ console.error('[refresh]',err); status.innerHTML='<span class="err">●</span> Refresh failed, so the trades from before are still shown ('+esc(err.message||'error')+')'; }
   finally{ btn.disabled=false; }
 }
