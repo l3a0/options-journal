@@ -1,0 +1,91 @@
+name: Board
+
+# Starts the build board's rebuild, which the reusable workflow
+# .github/workflows/build-board.yml in l3a0/repo-template carries out. A
+# repository seeded from the template copies this file unchanged except for the
+# ref on the `uses:` line, which it pins to a full commit SHA of
+# l3a0/repo-template, and a `with:` block for the inputs it sets, such as
+# `title` or `icon`. The template itself calls `main`, so its own board runs
+# the shared path before any seeded repository pins it.
+#
+# Provenance: the triggers, permissions and concurrency group of
+# .github/workflows/board.yml in l3a0/quantitative-trading at commit 6da0ee3,
+# landed here by the pull request that closes l3a0/repo-template#24. The jobs
+# moved into the reusable workflow, and the job here grants the scopes both of
+# them need, because a called workflow can only narrow what its caller grants.
+#
+# An issue's label or body edit, or a comment on an issue or a pull request,
+# starts a run through `issues` and `issue_comment`. A "blocked by" link and a
+# sub-issue start none, because GitHub Actions lists no trigger for either, so
+# the session that sets one dispatches this workflow on main through
+# workflow_dispatch. The l3a0 plugin's update-build-board skill names the
+# command and the moments that need it.
+#
+# Every trigger below except workflow_dispatch fires only once this file is on
+# main, and every one of them runs on the default branch, which is the only
+# branch the github-pages environment lets deploy. No trigger here is a pull
+# request event. issue_comment and workflow_run can fire for a pull request,
+# a fork's included, but each runs the default branch's file and checks out
+# none of the pull request's code. pull_request and pull_request_review run on
+# a merge ref, which that environment refuses, and check_suite never fires for
+# a suite GitHub Actions created. pull_request_target runs on the default
+# branch, but since 2026-12-02 GitHub blocks it on public repositories by
+# default, and every board run it started there ended in startup_failure, as
+# https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target
+# describes. So opening, reopening or pushing to a pull request reaches the
+# board through the CI run that starts, which workflow_run below follows, and a
+# merge that closes an issue reaches it through `issues`. Any other pull
+# request change waits for the next run of any kind. That covers a body
+# edit, such as a corrected closing link, a submitted review, a label or title
+# change, a close without merging, and opening or pushing a branch that
+# conflicts with its base, which starts no CI run.
+#
+# The reusable workflow checks out no pull request's code, no step reads the
+# event payload, and every action it runs is named by a commit SHA, which its
+# own header explains.
+on:
+  issues:
+  issue_comment:
+  # The only event that fires when ci.yml's checks settle. CodeQL's default
+  # setup has no workflow file here, so its result reaches the board on the
+  # next run of any kind.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  # Catches a change made with a workflow's own token, which starts no run,
+  # and a dispatch a session forgot. Nothing can rely on it, because GitHub
+  # delays or drops a scheduled run under load: one measurement of this
+  # schedule saw about 11% of its slots fire over 185 hours, with up to 603
+  # minutes between two runs. The generator reads this line, and the page
+  # calls the board stale once it is older than the longest gap between two
+  # runs plus SCHEDULE_DELAY_ALLOWANCE in scripts/build_board.py, so changing
+  # the line here moves the threshold too. Off the hour, because the top of
+  # the hour is when GitHub is busiest.
+  schedule:
+    - cron: "8,38 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Runs deploy one at a time, so an older snapshot never replaces a newer one.
+# GitHub keeps only the newest waiting run, which is the one worth deploying.
+# The group lives here beside the triggers, so every run of the caller shares
+# it whichever event started it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  board:
+    # The union of the scopes the reusable workflow's two jobs declare. Each
+    # of its jobs narrows this to what it uses.
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      pages: write
+      id-token: write
+      actions: read
+    uses: l3a0/repo-template/.github/workflows/build-board.yml@main
