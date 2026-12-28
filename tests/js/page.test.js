@@ -355,7 +355,7 @@ for (const now of ['2026-12-18T14:00:00Z', '2027-01-04T14:00:00Z']) {
     const everything = () => ['allTrades', 'allOpen', 'allOpenLots', 'allLive'].map((n) => sorted(page.get(n)));
     const before = everything();
     await refresh(page);
-    assert.match(page.html('#status'), /Live/);
+    assert.match(page.html('#status'), /class="ok".*Refreshed .*\(trades through \d{4}-\d\d-\d\d\)$/);
     assert.deepEqual(everything(), before);
     assert.match(page.node('#prog-pct').textContent, /^1 \//);
   });
@@ -391,7 +391,7 @@ for (const [what, spoil] of Object.entries(failures)) {
     assert.equal(theirs.length, 1);
     assert.deepEqual(page.get('allLive'), before);
     assert.match(page.text('#status'), /some prices are missing or old for Account A/);
-    assert.doesNotMatch(page.text('#status'), /Live/);
+    assert.match(page.html('#status'), /class="err"/);
   });
 }
 
@@ -408,14 +408,14 @@ test('a position with no price keeps its old one, and the others move', async ()
   assert.match(page.text('#status'), /some prices are missing or old for Account A/);
 });
 
-test('an open position the reply leaves out is not called live', async () => {
+test('an open position the reply leaves out is not called complete', async () => {
   const page = openPage(PAGE);
   await refresh(page, (reply) => (
     reply.option_positions ? { ...reply, option_positions: reply.option_positions.slice(1) } : reply));
   assert.match(page.text('#status'), /some prices are missing or old for Account A/);
 });
 
-test('a position with no name is left out and not called live', async () => {
+test('a position with no name is left out and not called complete', async () => {
   const page = openPage(PAGE);
   await refresh(page, (reply) => {
     if (reply.option_positions?.length) delete reply.option_positions[0].symbol.option_symbol.ticker;
@@ -433,7 +433,21 @@ test('an empty history does not clear an account that only has open positions', 
   assert.equal(page.rows('open-table'), 4);
 });
 
-test('a history that lost trades is not called live', async () => {
+test('the page says how far its trades reach, before and after a refresh', async () => {
+  // The history can lack today's fills, so the day it reaches is all the page can promise.
+  const page = openPage(PAGE);
+  const days = [...page.seed.trades.map((t) => t.exit_date), ...page.seed.open_lots.map((l) => l.date)].sort();
+  const last = days.at(-1);
+  assert.match(page.text('#status'), new RegExp(`trades through ${last}`));
+  await refresh(page, (reply) => (reply.activities
+    ? { ...reply, activities: reply.activities.filter((a) => !a.trade_date.startsWith(last)) } : reply));
+  assert.doesNotMatch(page.text('#status'), new RegExp(`trades through ${last}`));
+  assert.match(page.text('#status'), /trades through \d{4}-\d\d-\d\d/);
+  page.run('allTrades=[]; allOpenLots=[]');
+  assert.equal(page.run('throughDay()'), 'trades through —');
+});
+
+test('a history that lost trades is not called complete', async () => {
   const page = openPage(PAGE);
   await refresh(page, (reply) => (reply.activities ? { ...reply, activities: reply.activities.slice(0, 90) } : reply));
   assert.match(page.text('#status'), /the history is shorter than before/);
@@ -443,7 +457,7 @@ test('a history that lost trades is not called live', async () => {
   });
   assert.match(page.text('#status'), /the history is shorter than before.*, and some prices are missing or old for Account A/);
   await refresh(page);
-  assert.match(page.text('#status'), /Live/);
+  assert.doesNotMatch(page.text('#status'), /but/);
 });
 
 test('a failed or empty history says so and keeps the trades on screen', async () => {

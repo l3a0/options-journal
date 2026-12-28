@@ -59,6 +59,8 @@ def test_no_file_holds_private_data():
         "file:///System/Volumes/Data/Users" + "/someone/trades",
         "sqlite:////Users" + "/someone/trades",
         "$ROOT//home" + "/someone/trades",
+        "vscode://file/Users" + "/someone/trades",
+        "file://localhost/Users" + "/someone/trades",
         f"{REAL}1 270115C00200000",
         f"SOLD -2 {REAL} 100 15 JAN 27 250 CALL @3.10",
         f"{REAL} 100 (Weeklys) 15 JAN 27 250 PUT",
@@ -241,6 +243,13 @@ def test_a_clone_behind_the_remote_is_told_to_fetch(repo, tmp_path):
     assert repo.check() == ""
     repo.commit("add", text=f"{REAL} 220P")
     assert "run git fetch" in repo.check()
+    # Up to date again, but for the merge commit GitHub makes for a pull request.
+    repo.git("fetch", "-q", "public")
+    theirs = ["git", "-C", other]
+    subprocess.run([*theirs, *who, *make], check=True)
+    subprocess.run([*theirs, "push", "-q", "origin", "HEAD:refs/pull/1/merge"], check=True)
+    assert "an option on a symbol" in repo.check()
+    assert "git fetch" not in repo.check()
 
 
 def test_a_remote_that_does_not_answer_stops_the_push(repo):

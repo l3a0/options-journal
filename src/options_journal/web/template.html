@@ -1080,6 +1080,8 @@ async function fetchPrices(label, id, openLots){
 // Used to spot a history that came back short. Closed contracts only ever grow, while a trade count falls when a late leg joins two trades.
 const closedContracts=(ts)=>ts.reduce((n,t)=>n+t.size*(t.is_spread?2:1),0);
 let mostClosed=closedContracts(allTrades);
+// The broker's history can run a day behind its prices, so the page says how far it reaches.
+const throughDay=()=>'trades through '+([...allTrades.map(t=>t.exit_date), ...allOpenLots.map(l=>l.date)].sort().pop()||'—');
 async function refreshFromSnaptrade(){
   const status=document.getElementById('status'); const btn=document.getElementById('refresh-btn');
   if(!window.cowork||!window.cowork.callMcpTool) return;
@@ -1103,10 +1105,8 @@ async function refreshFromSnaptrade(){
     if(closedContracts(allTrades)<mostClosed) doubts.push('the history is shorter than before, so trades are missing');
     if(stale.length) doubts.push('some prices are missing or old for '+stale.join(', '));
     mostClosed=Math.max(mostClosed, closedContracts(allTrades));
-    const when=esc(new Date().toLocaleString());
-    status.innerHTML= doubts.length
-      ? '<span class="err">●</span> Refreshed '+when+', but '+esc(doubts.join(', and '))
-      : '<span class="ok">●</span> Live — refreshed '+when;
+    status.innerHTML='<span class="'+(doubts.length?'err':'ok')+'">●</span> Refreshed '+esc(new Date().toLocaleString())
+      +' ('+esc(throughDay())+')'+(doubts.length?', but '+esc(doubts.join(', and ')):'');
   }catch(err){ console.error('[refresh]',err); status.innerHTML='<span class="err">●</span> Refresh failed, so the trades from before are still shown ('+esc(err.message||'error')+')'; }
   finally{ btn.disabled=false; }
 }
@@ -1117,9 +1117,9 @@ document.getElementById('setup-list').innerHTML = SETUPS.map(s=>`<option value="
 
 // init
 function setSeedStatus(){
-  const last=allTrades.map(t=>t.exit_date).sort().pop()||'—'; const canRefresh=!!(window.cowork&&window.cowork.callMcpTool);
+  const canRefresh=!!(window.cowork&&window.cowork.callMcpTool);
   document.getElementById('refresh-btn').disabled=!canRefresh;
-  document.getElementById('status').textContent='Snapshot '+(seed.snapshot_asof||'—')+' (trades through '+last+') · '+(canRefresh?'refreshing…':'Refresh works only in the Claude desktop app');
+  document.getElementById('status').textContent='Snapshot '+(seed.snapshot_asof||'—')+' ('+throughDay()+') · '+(canRefresh?'refreshing…':'Refresh works only in the Claude desktop app');
 }
 setSeedStatus(); renderAll(); refreshFromSnaptrade();
 </script>

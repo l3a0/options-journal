@@ -43,8 +43,9 @@ SHAPES = {
     "an account id": re.compile(
         r"\b(?!00000000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I
     ),
+    # A web address can hold `/home/`, so those two count only where a path starts.
     "a path on someone's machine": re.compile(
-        r"(?:(?<![\w./])|(?<=//)|(?<=/)(?=/(?:Users|home|sessions)/))(?:/[\w.-]+)*/(?:Users|home|sessions)/[\w.-]+"
+        r"/Users/[\w.-]+|(?<![\w.])/(?:home|sessions)/[\w.-]+"
     ),
     "an AWS key": re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     "an AWS account number": re.compile(r"\barn:aws[\w-]*:[\w-]*:[\w-]*:\d{12}\b"),
@@ -116,10 +117,16 @@ def check_push(updates, words, *, url, repo="."):
     def text(*args):
         return git(*args).decode("utf-8", "replace")
 
-    theirs = "".join(line.split()[0] + "\n" for line in text("ls-remote", url).splitlines())
-    known = git("cat-file", "--batch-check=%(objectname)", input=theirs.encode()).decode()
-    published = [f"^{line}" for line in known.splitlines() if not line.endswith("missing")]
-    behind = "missing" in known
+    theirs = [line.split() for line in text("ls-remote", url).splitlines()]
+    asked = "".join(f"{commit}\n" for commit, _ in theirs).encode()
+    known = git("cat-file", "--batch-check=%(objectname)", input=asked).decode().splitlines()
+    published = [f"^{line}" for line in known if not line.endswith("missing")]
+    # Only a branch counts, because GitHub also lists a merge of each pull request, which a fetch
+    # never brings.
+    behind = any(
+        line.endswith("missing") and ref.startswith("refs/heads/")
+        for line, (_, ref) in zip(known, theirs, strict=True)
+    )
     found, checked = [], set()
     for update in updates:
         _, local, remote_ref, _ = update.rsplit(" ", 3)
