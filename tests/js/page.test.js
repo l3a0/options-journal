@@ -267,13 +267,13 @@ test('a note the browser refuses to store stays in the open editor', () => {
   assert.match(page.node('#prog-pct').textContent, /^0 \//);
 });
 
-test('a note whose trade is gone is counted and exported', () => {
+test('a note whose trade is gone is exported, and the page does not mention it', () => {
   const lost = 'Account A|DEMO  261120P00200000|2026-10-01|2026-10-09|Short|1#0';
   const older = 'Account A|DEMO  250620P00200000|2025-06-01|2025-06-09|Short|1#0';
   const page = openPage(PAGE, {
     storage: withNotes({ [KEY]: NOTE, [lost]: { notes: 'where did it go', risk: 777 }, [older]: { notes: 'last year' } }),
   });
-  assert.match(page.node('#notes-alert').textContent, /^1 note matches no trade/);
+  assert.equal(page.node('#notes-alert').textContent, '');
   page.node('#export-btn').fire('click');
   for (const words of ['where did it go', 'last year', '"Oversized"', '"777"', '"330"']) assert.ok(page.window.exported.includes(words));
   assert.equal(page.window.exported.split('\n').length, 1 + page.seed.trades.length + 2);

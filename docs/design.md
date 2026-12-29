@@ -104,8 +104,8 @@ the browser's own storage on one device.
    and refuses to save.
 3. A save the browser refuses leaves the editor open with the text in it.
 4. A trade's key changes when the broker later reports another leg of it. Its
-   note then matches no trade, so the page counts such notes and the export
-   includes them.
+   note then matches no trade. It stays in storage and the export includes it,
+   and the page does not mention it.
 
 ## What keeps private data out
 
@@ -848,3 +848,4 @@ once rather than re-argued.
 | A fixed sleep to wait for something to start | The book pauses its playbook for a fixed time and says such a pause should be rarely used (DT p. 200). A fixed sleep passes or fails by timing, so every check that starts something waits on readiness with a timeout |
 | One engine, with the page's trades built only in Python | The page's Refresh button builds trades in the browser, where Python does not run. Dropping the button would mean a rebuild for every update |
 | Real trades as test cases, with the amounts changed | A changed copy still carries the symbols, dates and strikes. Every case in `sample.py` was written from the shape it tests instead |
+| A line on the page counting notes that match no trade | The Cowork page shows none, and the owner asked for the two to match. Such notes are mostly left behind when legs are regrouped and the new trade gets its own note, so the line would stay up with nothing to act on. The price is that a note a refresh detaches is seen only in the export |

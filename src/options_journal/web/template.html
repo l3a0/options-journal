@@ -529,11 +529,9 @@ function journaledCount(ts){ return ts.filter(t=>{ const x=ann[t.tradeId]; retur
 // leg of it later, and the note then waits under the old key.
 function unmatchedNotes(){ const shown=new Set(allTrades.map(t=>t.tradeId)); return Object.keys(ann).filter(id=>!shown.has(id)); }
 function renderNotesAlert(){
-  const lost=unmatchedNotes().filter(id=>(id.split('|')[3]||'')>=CONFIG.year).length;
   document.getElementById('notes-alert').textContent = [
     !readNotes() ? 'The saved notes on this device cannot be read. New notes will not be saved over them.' : '',
     !readReviews() ? 'The review log on this device cannot be read, so reviews are not saved.' : reviewProblem,
-    lost ? lost+(lost===1?' note matches':' notes match')+' no trade on this page. Export journal includes '+(lost===1?'it.':'them.') : '',
   ].filter(Boolean).join(' ');
 }
 function renderProgress(){
