@@ -78,6 +78,21 @@ def odd():
     ]
 
 
+def left_out_last_year():
+    """Entries on both sides of New Year, fills with no id, and an expiry beside a round trip."""
+    contract, day = "MOCK 2026-08-25 C 100", "2026-08-25"
+    rows = [
+        sample.fill("2025-12-02", "DEMO 2025-12-19 C 100", sample.STO, -1, 80.0),
+        sample.fill("2025-12-02", "DEMO 2026-01-16 C 105", sample.BTC, 1, -70.0),
+        sample.fill("2025-12-02", "DEMO 2026-01-16 C 110", "SELL", -1, 60.0) | {"option_type": ""},
+        sample.fill("2025-12-03", "DEMO 2026-01-16 C 115", sample.BTO, 1, -60.0),
+        sample.fill(day, contract, sample.BTC, 2, -200.0),
+        sample.fill(day, contract, sample.STC, -2, 260.0),
+        sample.fill(day, contract, "OPTIONEXPIRATION", -1, 0),
+    ]
+    return [row | {"id": None} for row in rows]
+
+
 def marked_as_closes(seed):
     """Day trades with every third one's opening fills marked as closing."""
     rows = sample.random_spreads(seed=seed, count=60)
@@ -93,7 +108,11 @@ def marked_as_closes(seed):
 
 
 CASES = (
-    {"sample": sample.activities(), "odd": {"Account A": odd()}}
+    {
+        "sample": sample.activities(),
+        "odd": {"Account A": odd()},
+        "left out": {"Account A": sample.left_out(), "Account B": left_out_last_year()},
+    }
     | {f"tangled {seed}": {"Account A": tangled(seed)} for seed in range(12)}
     | {f"marked as closes {seed}": {"Account A": marked_as_closes(seed)} for seed in range(4)}
 )
@@ -131,6 +150,24 @@ def test_the_tangled_cases_reach_every_kind_of_pairing():
             for t in build_trades(rows, label, today=sample.TODAY, year="2026")["trades"]:
                 kinds.add(t["spread_type"])
     assert kinds >= {"", "Calendar", "Diagonal", "Bull Put Spread", "Bear Call Spread"}
+
+
+def test_the_cases_reach_everything_that_can_be_left_out():
+    found = set()
+    for case in CASES.values():
+        for label, rows in case.items():
+            built = build_trades(rows, label, today=sample.TODAY, year="2026")
+            found |= {(x["why"], x["action"]) for x in built["left_out"]}
+    whys = {"unmatched", "unmarked", "expired", "repeated", "no amount", "no price"}
+    assert {why for why, _ in found} == whys
+    for why in ("unmatched", "expired"):
+        assert {(why, "Bought"), (why, "Sold")} <= found
+    assert ("unmatched", "Expired") in found
+    last_year = build_trades(left_out_last_year(), "A", today=sample.TODAY, year="2026")
+    assert [(x["why"], x["action"]) for x in last_year["left_out"]] == [
+        ("expired", "Bought"),
+        ("unmatched", "Expired"),
+    ]
 
 
 def test_every_day_trade_marked_as_two_closes_is_counted():

@@ -104,6 +104,9 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
 .risk-alert { background:#fef2f2; border:1px solid #fca5a5; color:#991b1b; border-radius:8px; padding:10px 14px; margin-bottom:16px; font-size:13px; font-weight:600; }
 .jtable tr.flagged td { background:#fef2f2; } .jtable tr.flagged td:first-child { border-left:3px solid #dc2626; }
 .tag.warn { background:#fee2e2; color:#991b1b; }
+.left-out { background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:10px 14px; margin-bottom:16px; }
+.left-out summary { cursor:pointer; color:#92400e; font-weight:600; } .left-out .scroll { margin-top:8px; }
+.left-out th, .left-out td { text-align:left; } .left-out td.num, .left-out th.num { text-align:right; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.js" integrity="sha384-iU8HYtnGQ8Cy4zl7gbNMOhsDTTKX02BTXptVP/vqAWIaTfM7isw76iyZCsjL2eVi" crossorigin="anonymous"></script>
 </head>
@@ -161,6 +164,12 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
     <div class="kpi" id="kpi-gains"><div class="label">Gross Gains / Losses</div><div class="value">—</div><div class="sub" id="gainloss-sub">Winners vs losers</div></div>
     <div class="kpi" id="kpi-open"><div class="label">Open Premium</div><div class="value">—</div><div class="sub" id="open-sub">Net cash basis</div></div>
   </div>
+
+  <!-- what the engine could not put in a trade, or had to take on trust -->
+  <details class="left-out" id="left-out" style="display:none">
+    <summary id="left-out-count"></summary>
+    <div class="scroll"><table id="left-out-table"><thead><tr><th>Date</th><th>Account</th><th>What the broker sent</th><th class="num">Cash</th><th>In the totals?</th><th>Why it is here</th></tr></thead><tbody></tbody></table></div>
+  </details>
 
   <!-- KPIs (performance & risk) -->
   <div class="kpi-section-label">Performance &amp; Risk</div>
@@ -501,6 +510,7 @@ const seed = JSON.parse(document.getElementById('seed-data').textContent);
 let allTrades = (seed.trades||[]).map(enrich);
 let allOpen = seed.open_positions || [];
 let allOpenLots = seed.open_lots || [];   // raw per-ticker open lots (gives each position its age); snapshot, replaced on refresh
+let allLeftOut = seed.left_out || [];    // fills in no trade, or whose own numbers are in doubt; replaced on refresh
 let allLive = seed.live || [];          // option positions with unrealized P/L; snapshot marks, replaced on refresh
 assignIds(allTrades);
 let currentView = 'ALL';
@@ -1046,6 +1056,26 @@ function computeOpenRisk(live, openLots, today){
   out.sort((a,b)=> (b.flagged-a.flagged) || ((b.days||-1)-(a.days||-1)));
   return out;
 }
+const LEFT_OUT={   // whether the totals hold it, and why it is listed
+  unmatched:['No', 'It closes an option, and no opening fill is left for it to close.'],
+  unmarked:['No', 'The broker did not say whether it opened or closed a position.'],
+  expired:['No', 'The option expired, and the broker never reported how it ended.'],
+  'no amount':['As $0', 'The broker sent no amount for it.'],
+  'no price':['Yes', 'The broker sent no price for it, so the trade shows a price of 0. Its cash is counted.'],
+  repeated:['Maybe twice', 'The broker sent it more than once under one id, and the journal does not drop a repeat.'],
+};
+// Follows the account and the year on screen, as the totals do.
+function renderLeftOut(){
+  const rows=allLeftOut.filter(x=>(currentView==='ALL'||x.account===currentView)&&(currentYear==='ALL'||x.date.slice(0,4)===currentYear));
+  document.getElementById('left-out').style.display=rows.length?'block':'none';
+  const missing=rows.filter(x=>LEFT_OUT[x.why][0]==='No').length, doubtful=rows.length-missing;
+  const say=(n,one,many)=>n?[n+' '+(n===1?one:many)]:[];
+  document.getElementById('left-out-count').textContent='From the broker: '+[
+    ...say(missing,'entry is left out of these totals','entries are left out of these totals'),
+    ...say(doubtful,'entry is in doubt','entries are in doubt')].join(', and ');
+  document.querySelector('#left-out-table tbody').innerHTML=rows.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.account)}</td><td>${esc(x.action)} ${fmtN(x.size,0)} ${esc(x.ticker)}</td><td class="num ${cls(x.cash)}">${fmt$(x.cash)}</td><td>${LEFT_OUT[x.why][0]}</td><td>${LEFT_OUT[x.why][1]}</td></tr>`).join('');
+}
+
 function renderOpenRisk(){
   const tb=document.querySelector('#openrisk-table tbody'); tb.innerHTML='';
   const note=document.getElementById('openrisk-note'); const alertEl=document.getElementById('risk-alert');
@@ -1066,7 +1096,7 @@ function renderAll(){
   renderRealizedKpis(); renderKpis(); renderProgress(); renderReportHeader(); renderSummaries();
   renderDiscipline(); renderPremium(); renderSetups(); renderEmotion();
   renderDailyChart(); renderEquity(); renderDD(); renderMonthlyGrid(); renderWeekly(); renderDaily();
-  renderRHist(); renderCalendar(); renderHoldTime(); renderUnderlying(); renderDow(); renderOpen(); renderOpenRisk(); renderTop();
+  renderRHist(); renderCalendar(); renderHoldTime(); renderUnderlying(); renderDow(); renderOpen(); renderOpenRisk(); renderTop(); renderLeftOut();
   populateStructFilter(); renderJournalTable();
 }
 
@@ -1238,7 +1268,7 @@ async function refreshFromSnaptrade(){
       if(prices.old) stale.push(label);
       return {...out, live:prices.rows};
     }));
-    allTrades=built.flatMap(b=>b.trades).map(enrich); assignIds(allTrades); allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLive=built.flatMap(b=>b.live); renderAll();
+    allTrades=built.flatMap(b=>b.trades).map(enrich); assignIds(allTrades); allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLeftOut=built.flatMap(b=>b.leftOut); allLive=built.flatMap(b=>b.live); renderAll();
     const doubts=[];
     if(closedContracts(allTrades)<mostClosed) doubts.push('the history is shorter than before, so trades are missing');
     if(stale.length) doubts.push('some prices are missing or old for '+stale.sort().join(', '));

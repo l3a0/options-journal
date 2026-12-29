@@ -126,13 +126,14 @@ test('text from the broker, the settings and the notes cannot become part of the
     allOpen=[{...allOpen[0], description:${JSON.stringify(bad)}, spread_type:${JSON.stringify(bad)}}];
     allLive=[{...allLive[0], underlying:${JSON.stringify(bad)}, account:${JSON.stringify(bad)}, pl:-9}];
     allOpenLots=[{...allOpenLots[0], ...allLive[0], date:'2026-11-01'}];
+    allLeftOut=[{account:${JSON.stringify(bad)}, why:'unmarked', date:'2026-05-01', ticker:${JSON.stringify(bad)}, action:'Sold', size:1, cash:5}];
     ACCOUNTS[${JSON.stringify(bad)}]='x'; seed.history[${JSON.stringify(bad)}]={rows:[]}; ACCOUNT_COLORS[${JSON.stringify(bad)}]=${JSON.stringify(bad)}; assignIds(allTrades);
     ann={[allTrades[0].tradeId]:{setup:${JSON.stringify(bad)},grade:${JSON.stringify(bad)},
       mistakes:[${JSON.stringify(bad)}],emotion:${JSON.stringify(bad)}}}; renderAll()`);
   const drawn = ['#journal-table tbody', '#open-table tbody', '#openrisk-table tbody', '#risk-alert',
     '#daily-table tbody', '#underlying-table tbody', '#structure-table tbody', '#setup-table tbody',
     '#mistake-table tbody', '#capture-structure tbody', '#top-winners tbody', '#top-losers tbody',
-    '#report-header', '#chart-legend', '#f-struct'];
+    '#report-header', '#chart-legend', '#f-struct', '#left-out-table tbody'];
   for (const place of drawn) {
     assert.ok(page.node(place), `${place} is not on the page`);
     assert.doesNotMatch(page.html(place), /<img|"'|"&#39;|&#34;'/, place);
@@ -609,6 +610,49 @@ test('without SnapTrade the page shows the snapshot and says why', async () => {
     assert.match(page.text('#status'), /^Snapshot .*works only in the Claude desktop app/);
     assert.equal(page.rows('journal-table'), thisYear(page).length);
   }
+});
+
+test('what the totals leave out is listed for the account and the year on screen', async () => {
+  const page = openPage(PAGE);
+  const shown = () => page.node('#left-out').style.display === 'block';
+  const count = () => page.text('#left-out-count');
+  assert.equal(page.rows('left-out-table'), 2); // the sample's lone close and its unreported expiry
+  assert.equal(count(), 'From the broker: 2 entries are left out of these totals');
+  assert.match(page.text('#left-out-table tbody'),
+    /2026-03-20 Account A Sold 1 TEST 260417C00065000 \$80\.00 No It closes an option/);
+  assert.match(page.text('#left-out-table tbody'),
+    /2026-07-17 Account A Bought 1 FAKE 260717C00095000 -\$60\.00 No The option expired/);
+  page.node('#tabs').added[1].fire('click');
+  assert.ok(!shown());
+  page.node('#tabs').added[0].fire('click');
+  assert.ok(shown());
+  pickYear(page, '2025');
+  assert.ok(!shown());
+  pickYear(page, 'ALL');
+  assert.ok(shown());
+
+  // A refresh rebuilds the list. The ids of stored fills are in the page, so a repeat of one is seen.
+  const total = page.kpi('kpi-ytd');
+  await refresh(page, (reply) => {
+    if (!reply.activities || reply.account_id !== page.config.accounts[0].id) return reply;
+    const last = reply.activities.filter((a) => a.option_symbol).at(-1);
+    return { ...reply, activities: [...reply.activities, { ...last, id: page.seed.history['Account A'].rows[0].id },
+      { ...last, id: 'new', type: 'SELL', option_type: '' }] };
+  });
+  assert.equal(count(), 'From the broker: 3 entries are left out of these totals, and 1 entry is in doubt');
+  assert.match(page.text('#left-out-table tbody'), /No The broker did not say/);
+  assert.match(page.text('#left-out-table tbody'), /Maybe twice The broker sent it more than once/);
+  assert.equal(page.kpi('kpi-ytd'), total);
+});
+
+test('every reason a fill is listed has its words', () => {
+  const page = openPage(PAGE);
+  const whys = ['unmatched', 'unmarked', 'expired', 'no amount', 'no price', 'repeated'];
+  page.run(`allLeftOut=${JSON.stringify(whys)}.map((why)=>({...allLeftOut[0], why})); renderAll()`);
+  assert.equal(page.rows('left-out-table'), whys.length);
+  assert.doesNotMatch(page.text('#left-out-table tbody'), /undefined/);
+  assert.equal(page.text('#left-out-count'),
+    'From the broker: 3 entries are left out of these totals, and 3 entries are in doubt');
 });
 
 test('a refresh adds a new trade and takes a corrected one, without counting any twice', async () => {

@@ -17,6 +17,9 @@ The rules:
    strike) or a diagonal.
 
 A fill's `amount` is already net of fees, so realized profit is the sum of signed amounts.
+
+What these rules leave out of the trades, and any fill whose own numbers are in doubt, comes back
+as `left_out`. Listing a fill never changes how it is matched.
 """
 
 from collections import defaultdict
@@ -64,10 +67,11 @@ def normalize(activities):
 
 
 def match_fills(activities, account, *, today, year):
-    """First in, first out, per contract. Returns closed legs, open lots and round trips.
+    """First in, first out, per contract. Returns closed legs, open lots, round trips, and what
+    matched nothing.
 
     Every fill builds the lots, and only closes from `year` on are returned. A lot past its
-    expiry with no event expired without the broker reporting it, so it is dropped.
+    expiry with no event expired without the broker reporting it, so it is left out.
     """
     lots, legs, strays = defaultdict(list), [], []
     for r in normalize(activities):
@@ -117,33 +121,93 @@ def match_fills(activities, account, *, today, year):
                 queue.remove(lot)
         if remaining > EPS and r["date"] >= year:
             strays.append(r | {"size": remaining, "cash": r["amount"] * (remaining / closing)})
-    open_lots = [
-        {
-            "account": account,
-            "ticker": ticker,
-            **{k: lot[k] for k in ("underlying", "expiry", "kind", "strike", "qty", "cash")},
-            "date": lot["date"],
-        }
-        for ticker, queue in lots.items()
-        for lot in queue
-        if abs(lot["qty"]) > EPS and not (lot["expiry"] and lot["expiry"] < today)
-    ]
-    return legs, open_lots, _round_trips(strays, legs, account)
+    open_lots, left_out = [], []
+    for ticker, queue in lots.items():
+        for lot in queue:
+            if abs(lot["qty"]) <= EPS:
+                continue
+            if lot["expiry"] and lot["expiry"] < today:
+                if lot["expiry"] >= year:
+                    action = "Bought" if lot["qty"] > 0 else "Sold"
+                    size, cash = abs(lot["qty"]), lot["cash"]
+                    left_out.append(
+                        _left_out(account, "expired", lot["expiry"], ticker, action, size, cash)
+                    )
+                continue
+            keep = ("underlying", "expiry", "kind", "strike", "qty", "cash", "date")
+            open_lots.append({"account": account, "ticker": ticker} | {k: lot[k] for k in keep})
+    round_trips, unmatched = _round_trips(strays, legs, account)
+    for r in unmatched:
+        action = r["reason"] or ("Bought" if r["side"] == "Short" else "Sold")
+        left_out.append(
+            _left_out(account, "unmatched", r["date"], r["ticker"], action, r["size"], r["cash"])
+        )
+    return legs, open_lots, round_trips, left_out
+
+
+def doubtful_fills(activities, account, *, year):
+    """Fills the broker reported in a way that leaves a total wrong or in doubt.
+
+    An unmarked fill is in no trade. The others are in one: a repeat is counted each time it was
+    reported, and a fill with no amount counts as zero.
+    """
+    out, seen = [], set()
+    for a in activities:
+        symbol = a.get("option_symbol")
+        if not symbol or not a.get("trade_date"):
+            continue
+        op, kind = a.get("option_type") or "", a.get("type") or ""
+        marked = op in OPEN_OPS or op in CLOSE_SIDES
+        if not marked and kind not in EVENTS and kind not in {"BUY", "SELL"}:
+            continue
+        why = []
+        if not marked and kind not in EVENTS:
+            why.append("unmarked")
+        elif marked and not float(a.get("amount") or 0):
+            why.append("no amount")
+        elif marked and not float(a.get("price") or 0):
+            why.append("no price")
+        if a.get("id") and a["id"] in seen:
+            why.append("repeated")
+        seen.add(a.get("id"))
+        action = "Bought" if (op if marked else kind).startswith("BUY") else "Sold"
+        if not marked:
+            action = EVENTS.get(kind, action)
+        size, cash = abs(float(a.get("units") or 0)), float(a.get("amount") or 0)
+        day = a["trade_date"][:10]
+        if day >= year:
+            out += [_left_out(account, w, day, symbol["ticker"], action, size, cash) for w in why]
+    return out
+
+
+def _left_out(account, why, day, ticker, action, size, cash):
+    return {
+        "account": account,
+        "why": why,
+        "date": day,
+        "ticker": ticker,
+        "action": action,
+        "size": size,
+        "cash": cash,
+    }
 
 
 def _round_trips(strays, legs, account):
     """The day trades a broker marked as closing on both sides, one leg per contract and day.
+    Returns them and the fills that belong to none.
 
     The broker does not say which side came first, so the leg takes the side of the contract's
     other trade that day, or else long. A wrong guess never changes the profit, but two legs of
     one spread that both read as long stay two trades.
     """
-    out = []
+    out, unmatched = [], []
     for (ticker, day), fills in _grouped(strays, "ticker date").items():
         bought, sold = ([f for f in fills if f["side"] == s] for s in ("Short", "Long"))
         size = _add(f["size"] for f in bought)
         if not bought or abs(size - _add(f["size"] for f in sold)) > EPS:
+            unmatched += fills
             continue
+        unmatched += [f for f in fills if f["side"] is None]
         others = (x["side"] for x in legs if x["ticker"] == ticker and x["exit_date"] == day)
         side = next(others, "Long")
         first, last = (bought, sold) if side == "Long" else (sold, bought)
@@ -166,7 +230,7 @@ def _round_trips(strays, legs, account):
                 "reason": None,
             }
         )
-    return out
+    return out, unmatched
 
 
 def combine_closed(legs):
@@ -238,13 +302,17 @@ def combine_open(open_lots):
 
 
 def build_trades(activities, account, *, today, year):
-    """One account's closed trades, open positions and raw open lots."""
-    legs, open_lots, round_trips = match_fills(activities, account, today=today, year=year)
+    """One account's closed trades, open positions, raw open lots, and what to doubt."""
+    legs, open_lots, round_trips, left_out = match_fills(
+        activities, account, today=today, year=year
+    )
+    left_out += doubtful_fills(activities, account, year=year)
     return {
         # Round trips pair among themselves and come last, so no other trade's note key changes.
         "trades": combine_closed(legs) + combine_closed(round_trips),
         "open_positions": combine_open(open_lots),
         "open_lots": open_lots,
+        "left_out": sorted(left_out, key=lambda x: (x["date"], x["ticker"], x["why"])),
     }
 
 

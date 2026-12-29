@@ -158,6 +158,28 @@ SCENARIOS = {
     ],
 }
 
+
+def left_out():
+    """A history with every kind of entry the journal leaves out or doubts, and one plain trade."""
+    twice = fill("2026-05-06", "MOCK 2026-06-18 C 100", STO, -1, 120.0)
+    no_amount = fill("2026-05-07", "MOCK 2026-06-18 C 105", BTO, 1, -80.0) | {"amount": None}
+    no_price = fill("2026-05-08", "MOCK 2026-06-18 C 105", STC, -1, 95.0) | {"price": None}
+    moved = fill("2026-05-08", "MOCK 2026-06-18 C 105", STC, -1, 0.0)
+    return [
+        fill("2026-05-01", "DEMO 2026-06-18 C 100", BTO, 1, -100.0),
+        fill("2026-05-04", "DEMO 2026-06-18 C 100", STC, -3, 390.0),
+        fill("2026-05-05", "FAKE 2026-06-18 P 90", "BUY", 2, -150.0) | {"option_type": ""},
+        fill("2026-05-05", "TEST 2026-06-18 P 90", STO, -2, 210.0),
+        twice,
+        dict(twice),
+        fill("2026-05-11", "MOCK 2026-06-18 C 100", BTC, 2, -90.0),
+        no_amount,
+        no_price,
+        moved | {"type": "TRANSFER", "option_type": ""},
+        fill("2026-06-18", "DEMO 2026-06-18 C 110", "OPTIONEXPIRATION", -1, 0),
+    ]
+
+
 PRICES = {
     "DEMO 2027-01-15 P 190": 3.1,
     "DEMO 2027-01-15 P 200": 6.4,

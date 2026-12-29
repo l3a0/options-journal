@@ -7,6 +7,8 @@
    - a buy and a sell of one contract on one day, both marked as closing with nothing
      open for either, are one round trip when their sizes are equal
    - verticals combined for display; open positions past expiry are excluded as stale
+   - what these rules leave out, and any fill whose own numbers are in doubt, is listed in
+     leftOut, which never changes how a fill is matched
    `amount` is already net of fees.
    ============================================================================ */
 (function (root) {
@@ -43,7 +45,7 @@
   }
 
   function realizedLegs(activities, account, today, year) {
-    var lots = {}, legTrades = [], openLots = [], strays = [];
+    var lots = {}, legTrades = [], openLots = [], strays = [], leftOut = [];
     var rows = normalize(activities);
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i], tk = r.ticker;
@@ -90,19 +92,56 @@
       for (var j = 0; j < lots[t].length; j++) {
         var L = lots[t][j];
         if (Math.abs(L.qty) > EPS) {
-          if (L.expiry && L.expiry < today) continue; // stale (expired, event not synced)
+          if (L.expiry && L.expiry < today) { // expired, and the broker never reported it
+            if (L.expiry >= year) leftOut.push(leftOutItem(account, 'expired', L.expiry, t, L.qty > 0 ? 'Bought' : 'Sold', Math.abs(L.qty), L.cash));
+            continue;
+          }
           openLots.push({ account: account, ticker: t, underlying: L.underlying, expiry: L.expiry,
             kind: L.kind, strike: L.strike, qty: L.qty, cash: L.cash, date: L.date });
         }
       }
     }
-    return { legTrades: legTrades, openLots: openLots, roundTrips: roundTrips(strays, legTrades, account) };
+    var trips = roundTrips(strays, legTrades, account);
+    trips.unmatched.forEach(function (s) {
+      var f = s.fill;
+      leftOut.push(leftOutItem(account, 'unmatched', f.date, f.ticker, f.reason || (f.closeSide === 'short' ? 'Bought' : 'Sold'), s.size, s.cash));
+    });
+    return { legTrades: legTrades, openLots: openLots, roundTrips: trips.legs, leftOut: leftOut };
+  }
+
+  function leftOutItem(account, why, date, ticker, action, size, cash) {
+    return { account: account, why: why, date: date, ticker: ticker, action: action, size: size, cash: cash };
+  }
+
+  // Fills the broker reported in a way that leaves a total wrong or in doubt. An unmarked one is in no
+  // trade. A repeat is counted each time it was reported, and a fill with no amount counts as zero.
+  function doubtfulFills(activities, account, year) {
+    var out = [], seen = new Set();
+    activities.forEach(function (a) {
+      var os = a.option_symbol, op = a.option_type || '', typ = a.type || '';
+      if (!os || !a.trade_date) return;
+      var marked = !!(OPEN_OPS[op] || CLOSE_OPS[op]), event = marked ? undefined : EVENTS[typ];
+      if (!marked && !event && typ !== 'BUY' && typ !== 'SELL') return;
+      var why = [];
+      if (!marked && !event) why.push('unmarked');
+      else if (marked && !+a.amount) why.push('no amount');
+      else if (marked && !+a.price) why.push('no price');
+      if (a.id && seen.has(a.id)) why.push('repeated');
+      seen.add(a.id);
+      var action = event || ((marked ? op : typ).indexOf('BUY') === 0 ? 'Bought' : 'Sold');
+      var date = a.trade_date.slice(0, 10);
+      if (date >= year) why.forEach(function (w) {
+        out.push(leftOutItem(account, w, date, os.ticker, action, Math.abs(+a.units || 0), +a.amount || 0));
+      });
+    });
+    return out;
   }
 
   // Day trades the broker marked as closing on both sides, one leg per contract and day. Which side
   // came first is unknown: take the side of the contract's other trade that day, or else long.
+  // The fills that belong to none come back as unmatched.
   function roundTrips(strays, legs, account) {
-    var groups = {}, out = [];
+    var groups = {}, out = [], unmatched = [];
     strays.forEach(function (s) { var k = s.fill.ticker + '|' + s.fill.date; (groups[k] = groups[k] || []).push(s); });
     var total = function (part, of) { return part.reduce(function (n, s) { return n + of(s); }, 0); };
     var sizeOf = function (s) { return s.size; }, cashOf = function (s) { return s.cash; };
@@ -111,7 +150,8 @@
       var bought = groups[k].filter(function (s) { return s.fill.closeSide === 'short'; });
       var sold = groups[k].filter(function (s) { return s.fill.closeSide === 'long'; });
       var size = total(bought, sizeOf), f = groups[k][0].fill;
-      if (!bought.length || Math.abs(size - total(sold, sizeOf)) > EPS) continue;
+      if (!bought.length || Math.abs(size - total(sold, sizeOf)) > EPS) { unmatched = unmatched.concat(groups[k]); continue; }
+      unmatched = unmatched.concat(groups[k].filter(function (s) { return s.fill.closeSide === 'auto'; }));
       var other = legs.find(function (x) { return x.ticker === f.ticker && x.exit_date === f.date; });
       var side = other ? other.side : 'Long';
       var first = side === 'Long' ? bought : sold, last = side === 'Long' ? sold : bought;
@@ -124,7 +164,7 @@
         open_cash: openCash, close_cash: closeCash, pl: openCash + closeCash, reason: null
       });
     }
-    return out;
+    return { legs: out, unmatched: unmatched };
   }
 
   function spreadName(kind, longK, shortK) {
@@ -442,8 +482,14 @@
     var today = opts.today || new Date().toISOString().slice(0, 10);
     var year = opts.year == null ? today.slice(0, 4) : opts.year; // '' keeps every year
     var rl = realizedLegs(activities, account, today, year);
+    var order = function (x) { return [x.date, x.ticker, x.why]; };
+    var leftOut = rl.leftOut.concat(doubtfulFills(activities, account, year)).sort(function (x, y) {
+      var a = order(x), b = order(y);
+      for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+      return 0;
+    });
     // Round trips pair among themselves and come last, so no other trade's note key changes.
-    return { trades: combineSpreads(rl.legTrades).concat(combineSpreads(rl.roundTrips)), openPositions: combineOpen(rl.openLots.map(function (o) { return Object.assign({}, o); })), legs: rl.legTrades, openLots: rl.openLots };
+    return { trades: combineSpreads(rl.legTrades).concat(combineSpreads(rl.roundTrips)), openPositions: combineOpen(rl.openLots.map(function (o) { return Object.assign({}, o); })), legs: rl.legTrades, openLots: rl.openLots, leftOut: leftOut };
   }
 
   var api = { buildTrades: buildTrades, normalize: normalize };

@@ -169,6 +169,7 @@ def make_snapshot(activities, live, *, today, saved):
         "trades": trades,
         "open_positions": [p for a in accounts for p in a["open_positions"]],
         "open_lots": lots,
+        "left_out": [x for a in accounts for x in a["left_out"]],
         "live": live,
         "history": {
             label: {"from": refresh_from(rows), "rows": [_slim(r) for r in rows if _used(r)]}
@@ -187,7 +188,7 @@ def _slim(row):
     symbol = row["option_symbol"]
     contract = ("ticker", "strike_price", "expiration_date", "option_type")
     underlying = {"symbol": (symbol.get("underlying_symbol") or {}).get("symbol")}
-    fill = ("trade_date", "type", "option_type", "units", "amount", "price")
+    fill = ("id", "trade_date", "type", "option_type", "units", "amount", "price")
     return {k: row.get(k) for k in fill} | {
         "option_symbol": {k: symbol.get(k) for k in contract} | {"underlying_symbol": underlying}
     }

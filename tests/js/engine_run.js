@@ -5,6 +5,6 @@ const { activities, today, year } = JSON.parse(require('fs').readFileSync(0, 'ut
 const out = {};
 for (const [label, rows] of Object.entries(activities)) {
   const built = engine.buildTrades(rows, label, { today, year });
-  out[label] = { trades: built.trades, open_positions: built.openPositions, open_lots: built.openLots };
+  out[label] = { trades: built.trades, open_positions: built.openPositions, open_lots: built.openLots, left_out: built.leftOut };
 }
 process.stdout.write(JSON.stringify(out));
