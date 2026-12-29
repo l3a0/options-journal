@@ -1,13 +1,15 @@
 <!DOCTYPE html>
-<script type="application/json" id="cowork-artifact-meta">
-/*__META__*/
-</script>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <title>Options Trade Journal</title>
 <style>
 :root { color-scheme: light; }
+/* claude.ai draws controls and scrollbars that a page leaves unstyled in its own dark theme. */
+select, input[type=text], input[type=number], textarea, .scroll, .modal { color-scheme: light; }
+select, input[type=text], input[type=number], textarea { background: #fff; color: #111827; border: 1px solid #d1d5db; border-radius: 6px; padding: 5px 8px; font-family: inherit; font-size: 13px; }
+input::placeholder, textarea::placeholder { color: #9ca3af; }
+.scroll, .modal { scrollbar-color: #c7cbd1 transparent; scrollbar-width: thin; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f6f8; color: #1a1f36; font-size: 13px; line-height: 1.45; }
 .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
@@ -114,8 +116,12 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
     </div>
     <div style="text-align:right">
       <div class="status" id="status">Loading…</div>
-      <div style="margin-top:6px; display:flex; gap:6px; justify-content:flex-end">
+      <div style="margin-top:6px; display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap">
+        <select id="year-pick" aria-label="Year"></select>
         <button class="ghost" id="export-btn">Export journal</button>
+        <button class="ghost" id="save-notes" title="Save every note and the review log to a file">Save notes</button>
+        <button class="ghost" id="restore-notes" title="Read a saved file. For each trade, the newer note is kept">Restore notes</button>
+        <input type="file" id="restore-file" accept=".json,application/json" style="display:none">
         <button id="refresh-btn">Refresh from SnapTrade</button>
       </div>
     </div>
@@ -322,7 +328,7 @@ tbody tr:hover { background: #f9fafb; } td.pos { color: #047857; font-weight: 50
   </div>
 
   <div class="note" style="text-align:center;color:#9ca3af;margin-top:8px">
-    Auto 1R = a stop-loss at the slider % of entry premium (default 50%); override per trade (e.g. your exact stop) in its journal entry. * = manual 1R. Journal entries are kept in this browser on this device only.
+    Auto 1R = a stop-loss at the slider % of entry premium (default 50%); override per trade (e.g. your exact stop) in its journal entry. * = manual 1R. <span id="notes-place">Journal entries are kept in this browser on this device only.</span>
   </div>
 </div>
 
@@ -390,36 +396,88 @@ for (const label of Object.keys(ACCOUNTS)){
   const tab=document.createElement('div'); tab.className='tab'; tab.dataset.acct=label; tab.textContent=label;
   document.getElementById('tabs').appendChild(tab);
 }
-document.getElementById('subtitle').textContent = [...Object.keys(ACCOUNTS), 'closed since '+CONFIG.year, 'verticals combined', 'premium retained on assign/exercise/expire'].join(' · ');
+document.getElementById('subtitle').textContent = [...Object.keys(ACCOUNTS), 'verticals combined', 'premium retained on assign/exercise/expire'].join(' · ');
 const SETUPS = ['Bull Put Spread','Bear Call Spread','Iron Condor','Cash-Secured Put','Covered Call','Calendar','Earnings play','IV crush','Trend continuation','Mean reversion','Hedge'];
 const MISTAKES = ['Oversized','Didn’t cut loss','Moved stop/target','Chased entry','Revenge trade','FOMO','Held past 21 DTE','Ignored IV/IVR','Overrode plan','Let winner become loser','Bad fill / legged in','Rolled a loser'];
 const JKEY = 'optionsTradeJournal.v1';
 const RKEY = 'optionsTradeJournal.reviews.v1';
 const SKEY = 'optionsTradeJournal.stopPct';
+const YKEY = 'optionsTradeJournal.year';
 
 // ---------- storage ----------
-// Reading throws when the browser has storage switched off, so each reader below handles that.
+// On claude.ai the notes live in the page's own private database, so every device shows the same
+// ones. Opened as a plain file, the page keeps them in the browser. Reading the browser's storage
+// throws when it is switched off, so each reader below handles that.
+const HOSTED = !!(window.claude && window.claude.use);
 function lsGet(k){ return window.localStorage.getItem(k); }
 function lsSet(k,v){ try { window.localStorage.setItem(k,v); return true; } catch(e){ return false; } }
+// What the database holds, or null until it has answered. A note lives in the document for the
+// month its trade closed in, and a cleared one is stored as null.
+let hosted = null;
+let hostedProblem = 'Loading the notes…';
+const LOG = 'review-log';   // the one document that holds the review log and the stop setting
+const monthOf = (id) => id.split('|')[3].slice(0,7);
+// The database gives a note's fields back in its own order, so notes are compared as sorted text.
+const textOf = (note) => note ? JSON.stringify(note, Object.keys(note).sort()) : '';
+const why = (e) => (e && (e.message || e.code)) || 'error';
 // The saved notes, or null when what is saved cannot be read. Nothing is ever written over that.
 function readNotes(){
+  if(HOSTED) return hosted && hosted.notes;
   try { const m=JSON.parse(lsGet(JKEY)||'{}'); return (m && typeof m==='object' && !Array.isArray(m)) ? m : null; }
   catch(e){ return null; }
 }
+const CHANGED = 'Another window changed this note after it was opened here. Copy this text, then open the note again.';
 // Changes one note and leaves the rest as they are saved now, since another window may have
 // written some after this one loaded. Returns why it could not, or ''.
-function writeNote(id, note){
+async function writeNote(id, note, before){
   const notes=readNotes();
-  if(!notes) return 'The saved notes on this device cannot be read, so nothing was saved over them.';
-  if(JSON.stringify(notes[id])!==opened) return 'Another window changed this note after it was opened here. Copy this text, then open the note again.';
-  if(note) notes[id]=note; else delete notes[id];
-  if(!lsSet(JKEY, JSON.stringify(notes))) return 'This browser refused to store the note. Copy the text before closing.';
-  ann=notes; return '';
+  if(!notes) return HOSTED ? 'The notes have not loaded, so nothing was saved. Copy this text before closing.' : 'The saved notes on this device cannot be read, so nothing was saved over them.';
+  if(HOSTED){
+    try {
+      const doc=hosted.docs.doc(monthOf(id)), now=await doc.get();
+      if(textOf(((now.data()||{}).notes||{})[id])!==before) return CHANGED;
+      await merge(doc, now.exists, {notes:{[id]:note}});
+    } catch(e){ return 'claude.ai did not store the note ('+why(e)+'). Copy the text before closing.'; }
+  } else {
+    if(textOf(notes[id])!==before) return CHANGED;
+    if(note) notes[id]=note; else delete notes[id];
+    if(!lsSet(JKEY, JSON.stringify(notes))) return 'This browser refused to store the note. Copy the text before closing.';
+    ann=notes;
+  }
+  return '';
 }
+// update() leaves the document's other notes alone, and refuses a document that is not there yet.
+const merge = (doc, exists, data) => exists ? doc.update(data) : doc.set(data);
 // The review log, or null when it cannot be read, which is never written over either.
-function readReviews(){ try { const r=JSON.parse(lsGet(RKEY)||'[]'); return Array.isArray(r) ? r : null; } catch(e){ return null; } }
+function readReviews(){
+  if(HOSTED) return hosted && hosted.reviews;
+  try { const r=JSON.parse(lsGet(RKEY)||'[]'); return Array.isArray(r) ? r : null; } catch(e){ return null; }
+}
 function loadReviews(){ return readReviews() || []; }
+async function writeLog(data){
+  if(!HOSTED) return lsSet(RKEY, JSON.stringify(data.reviews)) ? '' : 'This browser refused to store the review.';
+  try { const doc=hosted.docs.doc(LOG); await merge(doc, (await doc.get()).exists, data); return ''; }
+  catch(e){ return 'claude.ai did not store the review log ('+why(e)+').'; }
+}
 function loadStopPct(){ try { const v=+lsGet(SKEY); return v>0 ? v : 50; } catch(e){ return 50; } }
+// Follows the database for as long as the page is open, so a note from another device shows up.
+async function openDatabase(){
+  const late=setTimeout(()=>{ hostedProblem='The notes cannot be reached yet, so they may be missing or old here.'; renderNotesAlert(); }, 10000);
+  const db=await window.claude.use('db');
+  if(!db){ clearTimeout(late); hostedProblem='The notes cannot be opened in this view.'; renderNotesAlert(); return; }
+  const docs=db.collection('notes');
+  docs.onSnapshot((snap)=>{
+    if(snap.metadata.fromCache && snap.empty) return;   // nothing has arrived yet
+    if(!snap.metadata.fromCache){ clearTimeout(late); hostedProblem=''; }
+    const next={docs, notes:{}, reviews:[]};
+    for(const d of snap.docs){
+      const data=d.data();
+      if(d.id===LOG){ next.reviews=data.reviews||[]; if(data.stopPct>0) showStop(data.stopPct); }
+      else for(const [id,note] of Object.entries(data.notes||{})) if(note) next.notes[id]=note;
+    }
+    hosted=next; ann=next.notes; renderAll();
+  }, (e)=>{ clearTimeout(late); hostedProblem='The notes stopped updating ('+why(e)+'). Reload the page.'; renderNotesAlert(); });
+}
 let ann = readNotes() || {};
 let stopPct = loadStopPct();   // auto 1R = stopPct% of entry premium (stop-loss basis)
 
@@ -435,6 +493,7 @@ let charts = {};
 let fStatus='all', fStruct='', fSym='';
 let editing = null; // tradeId currently in modal
 let opened;         // that trade's stored note as text, from when the modal opened
+let currentYear = (()=>{ try { return lsGet(YKEY) || CONFIG.year; } catch(e){ return CONFIG.year; } })();   // or 'ALL'
 
 // ---------- helpers ----------
 // Broker text, settings and notes go through esc() wherever they are put into HTML.
@@ -484,7 +543,16 @@ function assignIds(arr){
     t.tradeId = sig + '#' + k;
   }
 }
-function viewTrades(){ return currentView==='ALL'? allTrades : allTrades.filter(t=>t.account===currentView); }
+function accountTrades(){ return currentView==='ALL'? allTrades : allTrades.filter(t=>t.account===currentView); }
+function viewTrades(){ return currentYear==='ALL'? accountTrades() : accountTrades().filter(t=>t.exit_date.slice(0,4)===currentYear); }
+// Every year that has a closed trade, with this year and the settings' year, newest first.
+function renderYears(){
+  const years=[...new Set([...allTrades.map(t=>t.exit_date.slice(0,4)), CONFIG.year, todayStr().slice(0,4)])].sort().reverse();
+  if(currentYear!=='ALL' && !years.includes(currentYear)) currentYear=CONFIG.year;
+  const pick=document.getElementById('year-pick');
+  pick.innerHTML=[...years.map(y=>`<option value="${esc(y)}">Closed in ${esc(y)}</option>`), '<option value="ALL">Every year</option>'].join('');
+  pick.value=currentYear;
+}
 function viewOpen(){ return currentView==='ALL'? allOpen : allOpen.filter(p=>p.account===currentView); }
 function isoWeekStart(s){ const d=new Date(s+'T00:00:00Z'); const day=d.getUTCDay(); d.setUTCDate(d.getUTCDate()+(day===0?-6:1-day)); return d.toISOString().slice(0,10); }
 function monthKey(s){ return s.slice(0,7); }
@@ -530,8 +598,8 @@ function journaledCount(ts){ return ts.filter(t=>{ const x=ann[t.tradeId]; retur
 function unmatchedNotes(){ const shown=new Set(allTrades.map(t=>t.tradeId)); return Object.keys(ann).filter(id=>!shown.has(id)); }
 function renderNotesAlert(){
   document.getElementById('notes-alert').textContent = [
-    !readNotes() ? 'The saved notes on this device cannot be read. New notes will not be saved over them.' : '',
-    !readReviews() ? 'The review log on this device cannot be read, so reviews are not saved.' : reviewProblem,
+    HOSTED ? hostedProblem : !readNotes() ? 'The saved notes on this device cannot be read. New notes will not be saved over them.' : '',
+    HOSTED || readReviews() ? reviewProblem : 'The review log on this device cannot be read, so reviews are not saved.',
   ].filter(Boolean).join(' ');
 }
 function renderProgress(){
@@ -759,7 +827,7 @@ function updateRiskLbl(){
 }
 function openEditor(id){
   editing=id; const t=tradeById(id); if(!t) return;
-  const stored=(readNotes()||{})[id]; opened=JSON.stringify(stored); const x=stored||{};
+  const x=(readNotes()||{})[id]||{}; opened=textOf((readNotes()||{})[id]);
   document.getElementById('m-title').textContent='Journal: '+t.market;
   document.getElementById('m-sub').textContent = `${t.account} · ${t.structure} · ${t.side} · entry ${t.entry_date} → exit ${t.exit_date} · P/L ${fmt$(t.trade_pl)} · R ${t.r==null?'n/a':fmtN(t.r,2)}`;
   document.getElementById('m-setup').value = x.setup||'';
@@ -782,7 +850,7 @@ function openEditor(id){
   document.getElementById('overlay').classList.add('open');
 }
 function closeEditor(){ document.getElementById('overlay').classList.remove('open'); editing=null; }
-function saveEditor(){
+async function saveEditor(){
   if(!editing) return;
   const mistakes=[...document.querySelectorAll('#m-mistakes .chip.on')].map(e=>e.textContent);
   const gradeBtn=document.querySelector('#m-grade button.on'); const planBtn=document.querySelector('#m-plan button.on');
@@ -791,25 +859,31 @@ function saveEditor(){
     mistakes, grade: gradeBtn?gradeBtn.dataset.g:'', plan: planBtn?planBtn.dataset.p:'',
     emotion: emo, pop: +document.getElementById('m-pop').value||0, risk: +document.getElementById('m-risk').value||0,
     rolled: document.getElementById('m-rolled').dataset.on==='1', ts: Date.now() };
-  if(finishEdit(obj)) logReview('daily');
+  if(await finishEdit(obj)) await logReview('daily');
 }
-function clearEditor(){ if(editing) finishEdit(null); }
-function finishEdit(note){
-  const problem=writeNote(editing, note);
-  document.getElementById('m-error').textContent=problem;
+async function clearEditor(){ if(editing) await finishEdit(null); }
+let saving = false;
+async function finishEdit(note){
+  if(saving) return false;
+  const id=editing, error=document.getElementById('m-error');
+  saving=true; error.textContent = HOSTED ? 'Saving…' : '';
+  const writing=writeNote(id, note, opened);
+  const problem=await writing.finally(()=>{ saving=false; });
+  if(editing===id) error.textContent=problem;
   if(problem) return false;   // the editor stays open with the text still in it
-  closeEditor(); renderAll(); return true;
+  if(editing===id) closeEditor();
+  renderAll(); return true;
 }
 
 // ---------- orchestration ----------
 // ===================== merged from P/L dashboard =====================
 function renderRealizedKpis(){
-  const ts=viewTrades();
+  const ts=viewTrades(), every=accountTrades();   // to-date figures do not follow the year picked
   const tStr=todayStr(); const year=tStr.slice(0,4);
-  const ytd=ts.filter(t=>t.exit_date.slice(0,4)===year).reduce((s,t)=>s+t.trade_pl,0);
+  const ytd=every.filter(t=>t.exit_date.slice(0,4)===year).reduce((s,t)=>s+t.trade_pl,0);
   const mKey=tStr.slice(0,7); const wkStart=isoWeekStart(tStr);
-  const mtd=ts.filter(t=>monthKey(t.exit_date)===mKey).reduce((s,t)=>s+t.trade_pl,0);
-  const wtd=ts.filter(t=>t.exit_date>=wkStart).reduce((s,t)=>s+t.trade_pl,0);
+  const mtd=every.filter(t=>monthKey(t.exit_date)===mKey).reduce((s,t)=>s+t.trade_pl,0);
+  const wtd=every.filter(t=>t.exit_date>=wkStart).reduce((s,t)=>s+t.trade_pl,0);
   const gains=ts.filter(t=>t.trade_pl>0).reduce((s,t)=>s+t.trade_pl,0);
   const losses=ts.filter(t=>t.trade_pl<0).reduce((s,t)=>s+t.trade_pl,0);
   const wins=ts.filter(t=>t.trade_pl>0).length, losers=ts.filter(t=>t.trade_pl<0).length;
@@ -970,7 +1044,7 @@ function renderOpenRisk(){
 }
 
 function renderAll(){
-  applyRisk();
+  applyRisk(); renderYears();
   renderRealizedKpis(); renderKpis(); renderProgress(); renderReportHeader(); renderSummaries();
   renderDiscipline(); renderPremium(); renderSetups(); renderEmotion();
   renderDailyChart(); renderEquity(); renderDD(); renderMonthlyGrid(); renderWeekly(); renderDaily();
@@ -983,14 +1057,17 @@ document.querySelectorAll('#tabs .tab').forEach(tab=> tab.addEventListener('clic
 document.getElementById('f-status').addEventListener('change',e=>{fStatus=e.target.value; renderJournalTable();});
 document.getElementById('f-struct').addEventListener('change',e=>{fStruct=e.target.value; renderJournalTable();});
 document.getElementById('f-sym').addEventListener('input',e=>{fSym=e.target.value.trim().toUpperCase(); renderJournalTable();});
-(function(){ const sl=document.getElementById('stop-slider'); sl.value=stopPct; document.getElementById('stop-val').textContent=stopPct+'%';
-  sl.addEventListener('input',e=>{ stopPct=+e.target.value; document.getElementById('stop-val').textContent=stopPct+'%'; lsSet(SKEY,String(stopPct)); renderAll(); }); })();
+function showStop(v){ stopPct=v; document.getElementById('stop-slider').value=v; document.getElementById('stop-val').textContent=v+'%'; }
+showStop(stopPct);
+document.getElementById('stop-slider').addEventListener('input',e=>{ showStop(+e.target.value); if(!HOSTED) lsSet(SKEY,String(stopPct)); renderAll(); });
+document.getElementById('stop-slider').addEventListener('change',async()=>{ if(hosted){ reviewProblem=await writeLog({stopPct}); renderNotesAlert(); } });
+document.getElementById('year-pick').addEventListener('change',e=>{ currentYear=e.target.value; lsSet(YKEY,currentYear); renderAll(); });
 document.getElementById('m-emo').addEventListener('input',e=>{ document.getElementById('emo-val').textContent= e.target.value>0?e.target.value:'–'; });
 document.querySelectorAll('#m-grade button').forEach(b=> b.addEventListener('click',()=>{ const on=b.classList.contains('on'); document.querySelectorAll('#m-grade button').forEach(x=>x.classList.remove('on')); if(!on)b.classList.add('on'); }));
 document.querySelectorAll('#m-plan button').forEach(b=> b.addEventListener('click',()=>{ const on=b.classList.contains('on'); document.querySelectorAll('#m-plan button').forEach(x=>x.classList.remove('on')); if(!on)b.classList.add('on'); }));
 document.getElementById('m-rolled').addEventListener('click',function(){ const on=this.dataset.on==='1'; this.dataset.on=on?'0':'1'; this.classList.toggle('on',!on); });
 document.getElementById('m-save').addEventListener('click',saveEditor);
-window.addEventListener('storage',e=>{ if(e.key===JKEY){ ann=readNotes()||{}; renderAll(); } });   // another window saved a note
+window.addEventListener('storage',e=>{ if(!HOSTED && e.key===JKEY){ ann=readNotes()||{}; renderAll(); } });   // another window saved a note
 document.getElementById('m-cancel').addEventListener('click',closeEditor);
 document.getElementById('m-risk-pct').addEventListener('input',function(){ const prem=curEditPrem(); const d=Math.round((+this.value)/100*prem); document.getElementById('m-risk').value = d>0?d:''; updateRiskLbl(); });
 document.getElementById('m-risk').addEventListener('input',function(){ const prem=curEditPrem(); const d=+this.value||0; if(d>0&&prem>0) document.getElementById('m-risk-pct').value=Math.max(10,Math.min(300,Math.round(d/prem*100))); updateRiskLbl(); });
@@ -998,21 +1075,16 @@ document.getElementById('m-clear').addEventListener('click',clearEditor);
 document.getElementById('journal-next').addEventListener('click',()=>{ const next=viewTrades().slice().sort((a,b)=>b.exit_date.localeCompare(a.exit_date)).find(t=>!isJournaled(t)); if(next) openEditor(next.tradeId); else alert('All trades in view are journaled. 🎉'); });
 function reviewDate(r){ const at=String((r && r.at) || (typeof r==='string' ? r : '')); return at.length>10 ? dayOf(new Date(at)) : at; }
 let reviewProblem = '';   // why the last review could not be logged
-function ensureReviewed(type){
-  const r=readReviews();
-  if(!r || r.some(x=>x && x.type===type && reviewDate(x)===todayStr())) return;
-  r.push({type, at:new Date().toISOString()});
-  if(!lsSet(RKEY, JSON.stringify(r))) reviewProblem='This browser refused to store the review.';
-}
-function logReview(type){ reviewProblem=''; ensureReviewed(type); renderProgress(); }
-// a deeper review covers the lighter cadences: monthly => weekly + daily; weekly => daily
-function logReviewCascade(type){
+async function logReviews(...types){
   reviewProblem='';
-  if(type==='monthly'){ ensureReviewed('monthly'); ensureReviewed('weekly'); ensureReviewed('daily'); }
-  else if(type==='weekly'){ ensureReviewed('weekly'); ensureReviewed('daily'); }
-  else ensureReviewed('daily');
+  const r=readReviews(), at=new Date().toISOString();
+  const missing=types.filter(type=>r && !r.some(x=>x && x.type===type && reviewDate(x)===todayStr()));
+  if(missing.length) reviewProblem=await writeLog({reviews:[...r, ...missing.map(type=>({type, at}))]});
   renderProgress();
 }
+function logReview(type){ return logReviews(type); }
+// a deeper review covers the lighter cadences: monthly => weekly + daily; weekly => daily
+function logReviewCascade(type){ return logReviews(...({monthly:['monthly','weekly','daily'], weekly:['weekly','daily']}[type] || ['daily'])); }
 document.getElementById('mark-review').addEventListener('click',()=>{ logReview('daily'); });
 document.getElementById('log-daily').addEventListener('click',()=>logReviewCascade('daily'));
 document.getElementById('log-weekly').addEventListener('click',()=>logReviewCascade('weekly'));
@@ -1022,26 +1094,49 @@ document.getElementById('export-btn').addEventListener('click',()=>{
   for(const t of allTrades){ const x=ann[t.tradeId]||{}; rows.push([t.account,t.market,t.structure,t.side,t.size,t.entry_date,t.exit_date,t.entry_dte,t.bars_held,t.risk==null?'':t.risk.toFixed(2),x.risk||'',t.r==null?'':t.r.toFixed(3),t.trade_pl,x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
   for(const id of unmatchedNotes()){ const x=ann[id]; const [account,market,entry,exit,side,size]=id.split('|'); rows.push([account,market,'note with no matching trade',side,(size||'').split('#')[0],entry,exit,'','','',x.risk||'','','',x.setup||'',(x.mistakes||[]).join('; '),x.emotion||'',x.grade||'',x.plan||'',x.pop||'',x.rolled?'yes':'',(x.notes||'').replace(/\n/g,' ')]); }
   const csv=rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
-  const blob=new Blob([csv],{type:'text/csv'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='options-trade-journal.csv'; a.click(); URL.revokeObjectURL(url);
+  saveFile('options-trade-journal.csv', csv);
 });
+const say=(text)=>{ document.getElementById('status').textContent=text; };
+// claude.ai blocks a page's own downloads and saves files for it, after asking.
+async function saveFile(filename, data){
+  try {
+    if(HOSTED){
+      const downloads=await window.claude.use('downloads');
+      if(!downloads) return say('Files cannot be saved from this view.');
+      await downloads.save({filename, data}); return;
+    }
+    const url=URL.createObjectURL(new Blob([data])); const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
+  } catch(e){ if(e.code!=='declined') say('The file was not saved ('+why(e)+').'); }
+}
+document.getElementById('save-notes').addEventListener('click',()=>{
+  const notes=readNotes(), reviews=readReviews();
+  if(!notes||!reviews) return say('The notes cannot be read, so there is nothing to save.');
+  saveFile('options-journal-notes-'+todayStr()+'.json', JSON.stringify({kind:BACKUP, version:1, saved_at:new Date().toISOString(), stopPct, entries:notes, reviews}));
+});
+const BACKUP='options-trade-journal-backup';
+// Adds a saved file's notes to the ones here. Where both have a note for a trade, the newer stays.
+async function restoreNotes(text){
+  let file; try { file=JSON.parse(text); } catch(e){ file=null; }
+  if(!file || file.kind!==BACKUP || !file.entries) return say('That file is not one this page saved, so nothing was changed.');
+  const notes=readNotes(), reviews=readReviews();
+  if(!notes||!reviews) return say('The notes here cannot be read, so nothing was changed.');
+  const newer=Object.entries(file.entries).filter(([id,n])=>n && !(notes[id] && (notes[id].ts||0)>=(n.ts||0)));
+  const seen=new Set(reviews.map(r=>r.type+r.at)), added=(file.reviews||[]).filter(r=>!seen.has(r.type+r.at));
+  try {
+    if(HOSTED){
+      const months={}; for(const [id,n] of newer) (months[monthOf(id)] ??= {})[id]=n;
+      for(const [month,some] of Object.entries(months)){ const doc=hosted.docs.doc(month); await merge(doc, (await doc.get()).exists, {notes:some}); }
+    } else if(!lsSet(JKEY, JSON.stringify(ann={...notes, ...Object.fromEntries(newer)}))) throw new Error('this browser refused to store them');
+    const problem=added.length ? await writeLog({reviews:[...reviews, ...added]}) : '';
+    if(problem) throw new Error(problem);
+    say(newer.length+' notes restored. '+(Object.keys(file.entries).length-newer.length)+' were already here.');
+  } catch(e){ say('Some notes were not restored ('+why(e)+'). Restoring the file again is safe.'); }
+  renderAll();
+}
+document.getElementById('restore-notes').addEventListener('click',()=>document.getElementById('restore-file').click());
+document.getElementById('restore-file').addEventListener('change',async e=>{ const f=e.target.files[0]; if(f) await restoreNotes(await f.text()); e.target.value=''; });
 
 // ---------- refresh from SnapTrade ----------
-function parseActivitiesResponse(resp,label){
-  const tj=s=>{ if(typeof s!=='string')return null; try{return JSON.parse(s);}catch(e){return null;} };
-  const looks=o=>o&&typeof o==='object'&&Array.isArray(o.activities);
-  if(looks(resp))return resp;
-  if(typeof resp==='string'){const o=tj(resp); if(looks(o))return o; if(o&&typeof o.result==='string'){const i=tj(o.result); if(looks(i))return i;} if(o&&looks(o.result))return o.result;}
-  if(resp&&typeof resp==='object'){
-    if(typeof resp.result==='string'){const i=tj(resp.result); if(looks(i))return i; if(i&&typeof i.result==='string'){const d=tj(i.result); if(looks(d))return d;}}
-    if(resp.result&&typeof resp.result==='object'){ if(looks(resp.result))return resp.result; if(typeof resp.result.result==='string'){const d=tj(resp.result.result); if(looks(d))return d;}}
-    if(Array.isArray(resp.content)){for(const it of resp.content){if(it&&typeof it.text==='string'){const i=tj(it.text); if(looks(i))return i; if(i&&typeof i.result==='string'){const d=tj(i.result); if(looks(d))return d;} if(i&&looks(i.result))return i.result;}}}
-    if(resp.structuredContent){ if(looks(resp.structuredContent))return resp.structuredContent; if(resp.structuredContent.result){ if(typeof resp.structuredContent.result==='string'){const i=tj(resp.structuredContent.result); if(looks(i))return i;} else if(looks(resp.structuredContent.result))return resp.structuredContent.result; }}
-    for(const k of ['data','body','response','output']){ if(resp[k]){ if(looks(resp[k]))return resp[k]; if(typeof resp[k]==='string'){const i=tj(resp[k]); if(looks(i))return i;} } }
-  }
-  const seen=new Set(); const q=[resp];
-  while(q.length){ const x=q.shift(); if(!x||typeof x!=='object'||seen.has(x))continue; seen.add(x); if(looks(x))return x; for(const v of Object.values(x)){ if(typeof v==='string'&&v.length>10&&v[0]==='{'){const i=tj(v); if(i)q.push(i);} else if(v&&typeof v==='object')q.push(v);} }
-  throw new Error('No activities for '+label);
-}
 // generic: unwrap nested/stringified MCP responses and return the first array found at `prop`
 function extractArray(resp, prop){
   const tj=s=>{ if(typeof s!=='string')return null; try{return JSON.parse(s);}catch(e){return null;} };
@@ -1055,6 +1150,13 @@ function extractArray(resp, prop){
   }
   return null;
 }
+let mcp = null;   // claude.ai's line to SnapTrade's server on this computer, in the desktop app only
+// Both tools only read, so a call that claude.ai says may work if repeated is repeated once.
+async function ask(tool, input){
+  const call=()=>mcp.callTool('host:snaptrade', 'snaptrade_get_'+tool, input, {cache:false});
+  try { return await call(); }
+  catch(e){ if(!e.retryable) throw e; await new Promise(r=>setTimeout(r, e.retryAfterMs||1500)); return call(); }
+}
 const tight=(ticker)=>String(ticker||'').replace(/\s+/g,'');
 // One account's open positions at current prices. A position the reply has no price for keeps the
 // row on screen. `old` says some prices are not current. All of them stay when the call fails, or
@@ -1062,7 +1164,7 @@ const tight=(ticker)=>String(ticker||'').replace(/\s+/g,'');
 async function fetchPrices(label, id, openLots){
   const before=allLive.filter(p=>p.account===label);
   try {
-    const arr=extractArray(await window.cowork.callMcpTool('mcp__snaptrade__snaptrade_get_option_positions',{account_id:id}),'option_positions');
+    const arr=extractArray(await ask('option_positions',{account_id:id}),'option_positions');
     if(!arr || (!arr.length && openLots.length)) return {rows:before, old:true};
     const rows=[]; let old=false;
     for(const p of arr){ const os=(p.symbol&&p.symbol.option_symbol)||p.option_symbol||{}; if(!os.ticker){ old=true; continue; }
@@ -1085,32 +1187,41 @@ function lastDay(label){
   return [...allTrades.filter(mine).map(t=>t.exit_date), ...allOpenLots.filter(mine).map(l=>l.date)].sort().pop()||'—';
 }
 const throughDay=()=>'latest trade: '+Object.keys(ACCOUNTS).map(a=>a+' '+lastDay(a)).join(', ');
+// Asks only for the last few stored days on, because a page may not receive a long reply and the
+// whole history is one. Those days are taken from the reply, which has any late corrections.
+async function fetchHistory(label, id){
+  const {from, rows}=seed.history[label];
+  const recent=extractArray(await ask('activities', {account_id:id, ...(from ? {start_date:from} : {})}), 'activities');
+  if(!recent) throw new Error('no history for '+label);
+  if(from && !recent.length) throw new Error('empty history for '+label);   // it asked for days that had some
+  const day=(r)=>String(r.trade_date||'').slice(0,10);
+  const all=from ? [...rows.filter(r=>day(r)<from), ...recent.filter(r=>day(r)>=from)] : recent;
+  return OptionsEngine.buildTrades(all, label, {today:todayStr(), year:''});
+}
 async function refreshFromSnaptrade(){
   const status=document.getElementById('status'); const btn=document.getElementById('refresh-btn');
-  if(!window.cowork||!window.cowork.callMcpTool) return;
+  if(!mcp) return;
   btn.disabled=true; status.textContent='Fetching from SnapTrade…';
   try{
-    const merged=[], mergedOpen=[], mergedLots=[], live=[], stale=[];
-    for(const [label,id] of Object.entries(ACCOUNTS)){
-      status.textContent='Fetching '+label+'…';
-      const resp=await window.cowork.callMcpTool('mcp__snaptrade__snaptrade_get_activities',{account_id:id});
-      const parsed=parseActivitiesResponse(resp,label);
-      if(!parsed.activities.length && [...allTrades,...allOpenLots].some(t=>t.account===label)) throw new Error('empty history for '+label);
-      const out=OptionsEngine.buildTrades(parsed.activities,label,{today:todayStr(),year:CONFIG.year});
-      merged.push(...out.trades); mergedOpen.push(...out.openPositions); mergedLots.push(...out.openLots);
-      status.textContent='Prices '+label+'…';
+    const stale=[];
+    const built=await Promise.all(Object.entries(ACCOUNTS).map(async([label,id])=>{
+      const out=await fetchHistory(label,id);
       const prices=await fetchPrices(label,id,out.openLots);
       if(prices.old) stale.push(label);
-      live.push(...prices.rows);
-    }
-    allTrades=merged.map(enrich); assignIds(allTrades); allOpen=mergedOpen; allOpenLots=mergedLots; allLive=live; renderAll();
+      return {...out, live:prices.rows};
+    }));
+    allTrades=built.flatMap(b=>b.trades).map(enrich); assignIds(allTrades); allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLive=built.flatMap(b=>b.live); renderAll();
     const doubts=[];
     if(closedContracts(allTrades)<mostClosed) doubts.push('the history is shorter than before, so trades are missing');
-    if(stale.length) doubts.push('some prices are missing or old for '+stale.join(', '));
+    if(stale.length) doubts.push('some prices are missing or old for '+stale.sort().join(', '));
     mostClosed=Math.max(mostClosed, closedContracts(allTrades));
     status.innerHTML='<span class="'+(doubts.length?'err':'ok')+'">●</span> Refreshed '+esc(new Date().toLocaleString())
       +' ('+esc(throughDay())+')'+(doubts.length?', but '+esc(doubts.join(', and ')):'');
-  }catch(err){ console.error('[refresh]',err); status.innerHTML='<span class="err">●</span> Refresh failed, so the trades from before are still shown ('+esc(err.message||'error')+')'; }
+  }catch(err){
+    console.error('[refresh]',err);
+    status.innerHTML = err.code==='server_not_connected' ? esc(snapshotText()+NO_APP)
+      : '<span class="err">●</span> Refresh failed, so the trades from before are still shown ('+esc(why(err))+')';
+  }
   finally{ btn.disabled=false; }
 }
 document.getElementById('refresh-btn').addEventListener('click',refreshFromSnaptrade);
@@ -1119,12 +1230,19 @@ document.getElementById('refresh-btn').addEventListener('click',refreshFromSnapt
 document.getElementById('setup-list').innerHTML = SETUPS.map(s=>`<option value="${s}">`).join('');
 
 // init
-function setSeedStatus(){
-  const canRefresh=!!(window.cowork&&window.cowork.callMcpTool);
-  document.getElementById('refresh-btn').disabled=!canRefresh;
-  document.getElementById('status').textContent='Snapshot '+(seed.snapshot_asof||'—')+' ('+throughDay()+') · '+(canRefresh?'refreshing…':'Refresh works only in the Claude desktop app');
+const NO_APP='Refresh works only in the Claude desktop app';
+const snapshotText=()=>'Snapshot '+(seed.snapshot_asof||'—')+' ('+throughDay()+') · ';
+async function connect(){
+  document.getElementById('notes-place').textContent="Journal entries are kept in this page's private database on claude.ai.";
+  openDatabase();
+  mcp=await window.claude.use('mcp');
+  document.getElementById('refresh-btn').disabled=!mcp;
+  if(mcp) await refreshFromSnaptrade(); else say(snapshotText()+NO_APP);
 }
-setSeedStatus(); renderAll(); refreshFromSnaptrade();
+document.getElementById('refresh-btn').disabled=true;
+say(snapshotText()+(HOSTED ? 'connecting…' : NO_APP));
+renderAll();
+if(HOSTED) connect();
 </script>
 </body>
 </html>

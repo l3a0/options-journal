@@ -1,21 +1,27 @@
-"""Build the journal page from saved SnapTrade replies.
+"""Add new data to the stored journal, and build its page.
 
-The page is one HTML file with the trades inside it, so a page built from real data is as
-private as the data. It is written outside the repository unless `--out` says otherwise.
+With no files it builds the page from what is stored. The page is one HTML file with the trades
+inside it, so a page built from real data is as private as the data. It is written outside the
+repository unless `--out` says otherwise.
 """
 
 import argparse
 import json
+import os
 import re
+import shutil
 import sys
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from options_journal.engine import build_trades
+from options_journal.store import KEY, NOTES_KIND, Bucket, Store, StoreError, refresh_from
 
 WEB = Path(__file__).parent / "web"
 CONFIG = Path.home() / ".config/options-journal/config.json"
 DATA = Path.home() / ".local/share/options-journal"
+STORAGE = {"bucket", "profile"}
 COLORS = ("#2563eb", "#7c3aed", "#059669", "#d97706")
 TICKER = re.compile(
     r"(?P<root>[A-Z][A-Z0-9]{0,5}) *(?P<expiry>\d{6})(?P<kind>[CP])(?P<strike>\d{8})"
@@ -27,7 +33,7 @@ class BuildError(Exception):
 
 
 def read_config(path):
-    """The accounts and the first year to show. See README.md for the file's shape."""
+    """The page's settings, and where its data is stored. See README.md for the file's shape."""
     config = _read(path)
     accounts = config.get("accounts") if isinstance(config, dict) else None
     if not accounts or not all(a.get("id") and a.get("label") for a in accounts):
@@ -37,39 +43,67 @@ def read_config(path):
             raise BuildError(f"{path}: two accounts share one {field}")
     if not re.fullmatch(r"\d{4}", str(config.get("year", ""))):
         raise BuildError(f"{path}: needs a four-digit year")
+    storage = config.get("storage")
+    if storage is not None and (not isinstance(storage, dict) or set(storage) != STORAGE):
+        raise BuildError(f"{path}: storage needs a bucket and a profile, and nothing else")
     return {
         "year": str(config["year"]),
         "accounts": [{"color": COLORS[i % len(COLORS)], **a} for i, a in enumerate(accounts)],
-    }
+    }, storage
 
 
-def read_activities(folder, accounts):
-    """Each account's activities by label, from its newest saved reply, and those replies' paths."""
-    ids = {a["id"]: a["label"] for a in accounts}
-    found, used = {}, {}
-    for path in sorted(folder.glob("*"), key=lambda p: p.stat().st_mtime):
-        if path.suffix not in (".json", ".txt"):
-            continue
-        reply = _unwrap(_read(path), path)
-        if not isinstance(reply, dict) or not isinstance(reply.get("activities"), list):
-            raise BuildError(f"{path}: not a saved snaptrade_get_activities reply")
-        if reply.get("account_id") in ids:
-            label = ids[reply["account_id"]]
-            found[label], used[label] = reply["activities"], path
+def add_file(store, path, accounts, *, allow_fewer=False):
+    """Store what one saved reply or notes file holds, told apart by its shape."""
+    saved = date.fromtimestamp(path.stat().st_mtime).isoformat() if path.exists() else None
+    content = _page_notes(path) or _unwrap(_read(path), path)
+    if not isinstance(content, dict):
+        content = {}
+    if isinstance(content.get("activities"), list):
+        if content.get("account_id") not in {a["id"] for a in accounts}:
+            raise BuildError(f"{path}: its account is not in the settings")
+        if content.get("start_date"):
+            raise BuildError(f"{path}: starts part way, and only a whole history can be stored")
+        store.replace_activities(
+            content["account_id"], content["activities"], saved, allow_fewer=allow_fewer
+        )
+    elif isinstance(content.get("positions"), list):
+        price_positions(content["positions"], {a["label"] for a in accounts}, path)
+        store.set_state("positions", {"rows": content["positions"], "saved": saved})
+    elif content.get("kind") == NOTES_KIND and isinstance(content.get("entries"), dict):
+        store.replace_notes(content, allow_fewer=allow_fewer)
+    else:
+        raise BuildError(f"{path}: not a saved history, a positions list or saved notes")
+
+
+def _page_notes(path):
+    """The page's database as saved notes, when `path` lists its documents one to a line.
+
+    A cleared note is null there and stays null here, so clearing one is not a loss.
+    """
+    try:
+        lines = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+        found = {line["id"]: line["data"] for line in lines}
+    except (OSError, ValueError, TypeError, KeyError):
+        return None  # another kind of file, or one the caller will report
+    log = found.pop("review-log", {})
+    if not found or not all(isinstance(d.get("notes"), dict) for d in found.values()):
+        return None
+    entries = {key: note for month in found.values() for key, note in month["notes"].items()}
+    return {"kind": NOTES_KIND, "entries": entries} | log
+
+
+def read_store(store, accounts):
+    """Each account's activities by label, the priced positions, and the oldest day among them."""
+    activities = {a["label"]: store.activities(a["id"]) for a in accounts}
     # Accounts are named by their place in the settings file, because their names are private.
-    missing = [str(n) for n, label in enumerate(ids.values(), 1) if label not in found]
+    missing = [str(n) for n, rows in enumerate(activities.values(), 1) if rows is None]
     if missing:
-        raise BuildError(f"no saved activities for account {', '.join(missing)} in the settings")
-    return {label: found[label] for label in ids.values()}, list(used.values())
-
-
-def read_positions(path, accounts):
-    """Open positions with today's prices, from `positions.json`."""
-    saved = _read(path)
-    rows = saved.get("positions") if isinstance(saved, dict) else None
-    if not isinstance(rows, list):
-        raise BuildError(f"{path}: needs a positions list")
-    return price_positions(rows, {a["label"] for a in accounts}, path)
+        raise BuildError(f"no stored activities for account {', '.join(missing)} in the settings")
+    held = store.state("positions") or {"rows": [], "saved": None}
+    live = price_positions(held["rows"], {a["label"] for a in accounts}, "the stored positions")
+    days = [store.state(f"saved:{a['id']}") for a in accounts] + [held["saved"]]
+    # The page is only as fresh as the oldest thing it was built from.
+    return activities, live, min(filter(None, days))
 
 
 def price_positions(rows, labels, path):
@@ -105,12 +139,16 @@ def price_positions(rows, labels, path):
     return live
 
 
-def make_snapshot(activities, live, *, today, year, saved):
-    """The trades the page shows before its first refresh. `saved` is the day its data is from."""
+def make_snapshot(activities, live, *, today, saved):
+    """What the page opens on, and the history its Refresh button adds new activity to.
+
+    Trades from every year are here, because the reader picks the year on the page. `saved` is
+    the day the data is from.
+    """
     accounts = []
     for number, (label, rows) in enumerate(activities.items(), 1):
         try:
-            accounts.append(build_trades(rows, label, today=today, year=year))
+            accounts.append(build_trades(rows, label, today=today, year=""))
         except (AttributeError, KeyError, TypeError, ValueError):
             # The original message would quote the row, and the row is private.
             message = f"account {number} in the settings has an activity this cannot read"
@@ -129,25 +167,33 @@ def make_snapshot(activities, live, *, today, year, saved):
         "open_positions": [p for a in accounts for p in a["open_positions"]],
         "open_lots": lots,
         "live": live,
+        "history": {
+            label: {"from": refresh_from(rows), "rows": [_slim(r) for r in rows if _used(r)]}
+            for label, rows in activities.items()
+        },
         "snapshot_asof": saved,
+    }
+
+
+def _used(row):
+    return bool(row.get("option_symbol") and row.get("trade_date"))
+
+
+def _slim(row):
+    """The parts of an activity the engines read, which are about a tenth of it."""
+    symbol = row["option_symbol"]
+    contract = ("ticker", "strike_price", "expiration_date", "option_type")
+    underlying = {"symbol": (symbol.get("underlying_symbol") or {}).get("symbol")}
+    fill = ("trade_date", "type", "option_type", "units", "amount", "price")
+    return {k: row.get(k) for k in fill} | {
+        "option_symbol": {k: symbol.get(k) for k in contract} | {"underlying_symbol": underlying}
     }
 
 
 def render(config, snapshot):
     """Fill the template. Every marker must be there once, or the page would ship broken."""
     page = (WEB / "template.html").read_text("utf-8")
-    meta = {
-        "name": "Options Trade Journal",
-        "schemaVersion": 1,
-        "description": "Options trades matched, grouped into spreads and journaled.",
-        "mcpTools": [
-            "mcp__snaptrade__snaptrade_get_activities",
-            "mcp__snaptrade__snaptrade_get_option_positions",
-        ],
-        "mcpServerNames": ["snaptrade"],
-    }
     parts = {
-        "/*__META__*/": _embed(meta, indent=2),
         "/*__ENGINE__*/": (WEB / "engine.js").read_text("utf-8"),
         "/*__CONFIG__*/": _embed(config),
         "/*__SEED__*/": _embed(snapshot),
@@ -168,10 +214,9 @@ def _unwrap(reply, path):
     return reply
 
 
-def _embed(value, indent=None):
+def _embed(value):
     # A "</script>" inside a string would end the block it sits in.
-    separators = None if indent else (",", ":")
-    return json.dumps(value, indent=indent, separators=separators).replace("<", "\\u003c")
+    return json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
 
 
 def _read(path):
@@ -181,9 +226,43 @@ def _read(path):
         raise BuildError(f"{path}: {error}") from error
 
 
+def update(config, storage, args):
+    """Add `args.files` to the stored journal, and return its page.
+
+    The work happens on a copy, so files that cannot make a page change nothing that is stored.
+    """
+    bucket = Bucket(**storage) if storage else None
+    args.data.mkdir(mode=0o700, parents=True, exist_ok=True)
+    kept = args.data / KEY
+    with TemporaryDirectory(dir=args.data) as folder:
+        work = Path(folder) / KEY
+        tag = bucket.fetch(work) if bucket else None
+        if tag is None and kept.exists():
+            shutil.copy(kept, work)
+        store = Store(work)
+        try:
+            for path in args.files:
+                add_file(store, path, config["accounts"], allow_fewer=args.allow_fewer)
+            activities, live, saved = read_store(store, config["accounts"])
+            notes = store.backup()
+        finally:
+            store.close()
+        snapshot = make_snapshot(activities, live, today=args.today.isoformat(), saved=saved)
+        page = render(config, snapshot)
+        if bucket and args.files:
+            bucket.save(work, tag)
+        os.replace(work, kept)
+    if args.notes_out:
+        args.notes_out.write_text(json.dumps(notes), "utf-8")
+    return page, snapshot
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="options-journal", description=__doc__)
+    parser.add_argument("files", nargs="*", type=Path, help="saved replies or notes to add")
     parser.add_argument("--sample", action="store_true", help="use the made-up trades")
+    parser.add_argument("--allow-fewer", action="store_true", help="accept a file that lost rows")
+    parser.add_argument("--notes-out", type=Path, help="also write the stored notes to this file")
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--data", type=Path, default=DATA)
     parser.add_argument("--out", type=Path, help="default: DATA/build/journal.html")
@@ -193,25 +272,21 @@ def main(argv=None):
         if args.sample:
             from options_journal import sample
 
-            config, activities, live = sample.CONFIG, sample.activities(), sample.live()
-            today = saved = sample.TODAY
-            out = args.out or Path("build/sample.html")
+            config, out = sample.CONFIG, args.out or Path("build/sample.html")
+            snapshot = make_snapshot(
+                sample.activities(), sample.live(), today=sample.TODAY, saved=sample.TODAY
+            )
+            page = render(config, snapshot)
         else:
-            config = read_config(args.config)
-            activities, used = read_activities(args.data / "activities", config["accounts"])
-            live = read_positions(args.data / "positions.json", config["accounts"])
-            today = args.today.isoformat()
-            # The page is only as fresh as the oldest file it was built from.
-            oldest = min(p.stat().st_mtime for p in [*used, args.data / "positions.json"])
-            saved = date.fromtimestamp(oldest).isoformat()
+            config, storage = read_config(args.config)
+            page, snapshot = update(config, storage, args)
             out = args.out or args.data / "build/journal.html"
-        page = render(
-            config, make_snapshot(activities, live, today=today, year=config["year"], saved=saved)
-        )
-    except BuildError as error:
+    except (BuildError, StoreError) as error:
         sys.exit(f"options-journal: {error}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, "utf-8")
+    shown = [t["trade_pl"] for t in snapshot["trades"] if t["exit_date"][:4] == config["year"]]
+    print(f"{len(shown)} trades closed in {config['year']}, {sum(shown):,.2f} in all")
     print(out)
 
 

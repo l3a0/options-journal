@@ -22,39 +22,100 @@ Chart.js from a public CDN, so they need a connection.
 
 Real data stays outside the repository, in two places.
 
-1. `~/.config/options-journal/config.json` names the accounts and the first
-   year to show.
+1. `~/.config/options-journal/config.json` names the accounts, the year the
+   page opens on, and the private bucket, described
+   [below](#keep-the-data-in-a-private-bucket). Leave `storage` out to keep the
+   data on one computer.
 
    ```json
    {
      "year": 2026,
-     "accounts": [{ "id": "the SnapTrade account id", "label": "Account A" }]
+     "accounts": [{ "id": "the SnapTrade account id", "label": "Account A" }],
+     "storage": { "bucket": "the bucket's name", "profile": "options-journal" }
    }
    ```
 
    A label is part of every note's key, so renaming an account detaches the
    notes written under the old name.
 
-2. `~/.local/share/options-journal/` holds the data. Its `activities/` folder
-   takes saved replies from SnapTrade's `snaptrade_get_activities`, and the
-   newest file for each account wins. Its `positions.json` holds open positions
-   as rows of label, option ticker, units, price and average cost.
+2. `~/.local/share/options-journal/` holds `journal.db`, one SQLite file with
+   the history, the positions and the notes, and the built page.
 
-   ```json
-   { "positions": [["Account A", "DEMO  270115P00200000", -2, 6.4, 280.0]] }
-   ```
+Pass the command whatever is new, in any order. It tells the files apart by
+what they hold.
 
-Then `uv run options-journal` writes `build/journal.html` in that data folder.
-The built page holds every trade, so it is as private as the data.
+```bash
+uv run options-journal history-a.json history-b.json positions.json notes.json
+```
 
-Notes are not in that folder. The page keeps them in the browser that opened
-it, on that device only, and its Export journal button saves them to a file.
-Clearing the browser's data deletes them. Moving them somewhere safer is
-[#3](https://github.com/l3a0/options-journal/issues/3) and
-[#5](https://github.com/l3a0/options-journal/issues/5).
+**Table:** The files the command reads
 
-Refresh works only in the Claude desktop app. Anywhere else the page shows the
-trades it was built with.
+| File | What it holds |
+| --- | --- |
+| A history | A saved reply from SnapTrade's `snaptrade_get_activities` with no start date, one file for each account |
+| Positions | Rows of label, option ticker, units, price and average cost, as in `{ "positions": [["Account A", "DEMO  270115P00200000", -2, 6.4, 280.0]] }` |
+| Notes | A file from the page's Save notes button, or a listing of the page's database on claude.ai |
+
+It writes `build/journal.html` in the data folder. The built page holds every
+trade, so it is as private as the data. With no files it rebuilds the page from
+what is stored. A history or a notes file that holds fewer entries than the
+stored one is refused, unless `--allow-fewer` says it is right.
+
+[The refresh skill](.claude/skills/refresh-journal/SKILL.md) has a Claude Code
+session do all of this and update the page on claude.ai.
+
+### On claude.ai
+
+Published as a private artifact, the page keeps its notes in a database of its
+own on claude.ai, so every device shows the same ones. In the Claude desktop
+app it also asks SnapTrade for the last few days each time it opens. Anywhere
+else it shows the trades it was built with. Opened as a plain file, it keeps
+notes in that browser only.
+
+The page needs three permissions when it is published: `db`, `downloads`, and
+`snaptrade_get_activities` with `snaptrade_get_option_positions` on
+`host:snaptrade`. Asking for recent days needs a
+[SnapTrade server](https://github.com/l3a0/snaptrade-mcp-server) whose
+`snaptrade_get_activities` takes a `start_date`.
+
+### Keep the data in a private bucket
+
+[infra/storage.yml](infra/storage.yml) creates a versioned S3 bucket, and a role
+that can read and save the journal's one file and delete nothing.
+
+```bash
+aws cloudformation deploy --stack-name options-journal --template-file infra/storage.yml --capabilities CAPABILITY_IAM --parameter-overrides OwnerArn=ARN_OF_YOUR_USER
+```
+
+Then add a profile for the role to `~/.aws/config`, with the role the stack
+printed, and name both in the settings file.
+
+```ini
+[profile options-journal]
+role_arn = ROLE_ARN
+source_profile = YOUR_PROFILE
+region = us-east-1
+```
+
+Every build reads the bucket first, so another computer needs only the settings
+and the profile. To go back to an earlier version, list the versions, download
+one, and save it as the newest.
+
+```bash
+aws s3api list-object-versions --bucket BUCKET --prefix journal.db --profile options-journal
+```
+
+```bash
+aws s3api get-object --bucket BUCKET --key journal.db --version-id VERSION old.db --profile options-journal
+```
+
+```bash
+aws s3api put-object --bucket BUCKET --key journal.db --body old.db --profile options-journal
+```
+
+Notes live in the page once it is published, so an earlier version's notes go
+back there too. `uv run options-journal --notes-out notes.json` writes the
+stored ones to a file that the page's Restore notes button reads.
 
 ## Before the first push from a clone
 
@@ -65,7 +126,7 @@ git config core.hooksPath .githooks
 That turns on a check of what a push would publish. It stops an account id, an
 option on a symbol the made-up trades do not use when it is written in a common
 form, a file type that can hold trades, and the account names and ids in the
-settings file. It cannot recognize every way of writing a trade, so read the
+settings file, with the bucket's name. It cannot recognize every way of writing a trade, so read the
 diff too. A push to a public repository cannot be taken back, and CI runs only
 after it.
 
@@ -96,6 +157,8 @@ in CI only.
 | The same rules for the page's Refresh button, in JavaScript | [src/options_journal/web/engine.js](src/options_journal/web/engine.js) |
 | The page | [src/options_journal/web/template.html](src/options_journal/web/template.html) |
 | The build command | [src/options_journal/build.py](src/options_journal/build.py) |
+| The stored file and its bucket | [src/options_journal/store.py](src/options_journal/store.py) |
+| The bucket and its role | [infra/storage.yml](infra/storage.yml) |
 | The made-up trades | [src/options_journal/sample.py](src/options_journal/sample.py) |
 | The check for private data | [src/options_journal/leaks.py](src/options_journal/leaks.py) |
 | Why it is built this way | [docs/design.md](docs/design.md) |
