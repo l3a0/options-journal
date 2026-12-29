@@ -92,12 +92,38 @@ compares every field. The price is that each change is written twice. What it
 buys is a second opinion, since a mistake has to be made in two languages to
 pass.
 
-One gap is known. The engines leave out what they cannot match, and the page
-does not say so. That covers any other close with no opening fill, a fill the
-broker did not mark as opening or closing, and an option past its expiry that
-the broker never reported as expired. The totals leave those out too.
-[#7](https://github.com/l3a0/options-journal/issues/7) makes the page
-show them.
+### What a total leaves out
+
+A broker's history has gaps, so some fills reach no trade. A total that is
+missing a trade would look the same as a complete one, so the engines return a
+list beside the trades, and the page shows it under the realized totals.
+
+**Table:** What the list holds, and what the totals do with it
+
+| Entry | In the totals? |
+| --- | --- |
+| A close with no opening fill left for it, such as when the broker marked the opening fill as a close | No |
+| Cash or a trade on an option that the broker did not mark as opening or closing | No |
+| An option past its expiry whose end the history does not report | No |
+| A fill or an event with no number of contracts | No |
+| An expiration, an assignment or an exercise that came with cash | Any trade it is in counts and ends at zero, without that cash |
+| A fill with no amount, or with an amount of 0 unless its price is 0 too | Any trade it is in counts it as $0 |
+| A fill with no price | Not affected, because profit comes from the cash |
+| A fill or an event that appears more than once under one id | Each copy is matched like any other |
+
+Three kinds of row reach neither the trades nor the list.
+
+1. A fill with no date.
+2. A fill marked as an option trade that names no contract.
+3. A row that moves or adjusts contracts and carries no cash. A close that
+   follows from one is listed when nothing is open for it.
+
+The list only reports. A fill on it is matched the same way as before, so the
+list cannot change a total. It follows the account and the year on screen, and
+an account with nothing to list shows none. An entry belongs to the year of its
+fill, or of its expiry when it expired unreported. The price is that a doubtful
+opening fill is listed in the year it was made, though its trade may close in a
+later one.
 
 ## How a note is kept
 

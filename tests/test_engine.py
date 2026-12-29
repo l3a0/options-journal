@@ -215,3 +215,80 @@ def test_pairing_never_changes_the_total():
     assert out["open_lots"] == []
     total = sum(t["trade_pl"] for t in out["trades"])
     assert total == pytest.approx(sum(r["amount"] for r in rows), abs=0.05)
+
+
+def left_out(rows, **settings):
+    return [
+        (x["why"], x["date"], x["action"], x["size"], x["ticker"], x["cash"])
+        for x in run(rows, **settings)["left_out"]
+    ]
+
+
+def test_everything_left_out_or_in_doubt_is_listed():
+    assert left_out(sample.left_out()) == [
+        ("unmatched", "2026-05-04", "Sold", 2, "DEMO  260618C00100000", 260.0),
+        ("unmarked", "2026-05-05", "Bought", 2, "FAKE  260618P00090000", -150.0),
+        ("repeated", "2026-05-06", "Sold", 1, "MOCK  260618C00100000", 120.0),
+        ("no amount", "2026-05-07", "Bought", 1, "MOCK  260618C00105000", 0.0),
+        ("no price", "2026-05-08", "Sold", 1, "MOCK  260618C00105000", 95.0),
+        ("unmarked", "2026-05-08", "ADJUSTMENT", 1, "MOCK  260618C00105000", -7.0),
+        ("no size", "2026-05-12", "Sold", 0, "MOCK  260618C00110000", 60.0),
+        ("event cash", "2026-05-14", "Assigned", 1, "TEST  260618C00095000", -40.0),
+        ("unmatched", "2026-06-18", "Expired", 1, "DEMO  260618C00110000", 0.0),
+        ("expired", "2026-06-18", "Sold", 2, "TEST  260618P00090000", 210.0),
+    ]
+
+
+def test_listing_a_fill_changes_no_total():
+    """The repeat is counted both times and the fill with no amount as nothing, as before."""
+    trades = run(sample.left_out())["trades"]
+    assert sorted(t["trade_pl"] for t in trades) == [30.0, 70.0, 95.0, 150.0]
+
+
+def test_a_repeat_is_named_by_its_day_and_a_real_price_of_zero_is_not_missing():
+    first = sample.fill("2026-05-06", "MOCK 2026-06-18 C 100", sample.STO, -1, 120.0)
+    second = first | {"trade_date": "2026-05-07T00:00:00Z"}
+    for rows in ([first, second], [second, first]):
+        assert [x[:2] for x in left_out(rows)][0] == ("repeated", "2026-05-07")
+    worthless = sample.fill("2026-05-08", "MOCK 2026-06-18 C 100", sample.BTC, 1, -0.65)
+    for amount in (-0.65, 0):
+        assert left_out([first, worthless | {"price": 0, "amount": amount}]) == []
+    for price in (0.5, None, ""):
+        odd_zero = worthless | {"price": price, "amount": 0}
+        assert [x[0] for x in left_out([first, odd_zero])] == ["no amount"]
+    symbol = {k: v for k, v in first["option_symbol"].items() if k != "ticker"}
+    nameless = first | {"option_symbol": symbol, "price": None}
+    assert [x[4] for x in left_out([nameless], today="2026-05-07")] == [""]
+
+
+def test_a_history_with_nothing_left_out_lists_nothing():
+    whole = [
+        "calendar",
+        "expired short keeps its premium",
+        "assigned short keeps its premium",
+        "a second round trip marked as closing on both sides",
+        "open positions",
+    ]
+    assert left_out([row for name in whole for row in sample.SCENARIOS[name]]) == []
+    without_ids = [row | {"id": None} for row in sample.SCENARIOS["calendar"]]
+    assert left_out(without_ids) == []
+
+
+def test_only_the_years_asked_for_are_listed():
+    rows = [
+        sample.fill("2025-12-01", "DEMO 2026-01-16 C 100", sample.BTO, 1, -100.0),
+        sample.fill("2025-12-02", "DEMO 2025-12-19 C 100", sample.STO, -1, 80.0),
+        sample.fill("2025-12-02", "DEMO 2026-01-16 C 105", sample.BTC, 1, -70.0),
+        sample.fill("2025-12-02", "DEMO 2026-01-16 C 110", "SELL", -1, 60.0) | {"option_type": ""},
+    ]
+    assert [x[:2] for x in left_out(rows)] == [("expired", "2026-01-16")]
+    assert len(left_out(rows, year="")) == 4
+    assert left_out(rows, today="2026-01-16") == []
+
+
+def test_an_expiration_beside_a_whole_round_trip_is_still_listed():
+    contract = "MOCK 2026-08-25 C 100"
+    rows = [*strays(2, 2), sample.fill("2026-08-25", contract, "OPTIONEXPIRATION", -1, 0)]
+    rows = [r | {"option_symbol": rows[-1]["option_symbol"]} for r in rows]
+    assert [(x[0], x[2], x[3]) for x in left_out(rows)] == [("unmatched", "Expired", 1)]
+    assert len(run(rows)["trades"]) == 1

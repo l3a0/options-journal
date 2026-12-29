@@ -91,6 +91,14 @@ def test_the_page_carries_the_history_a_refresh_adds_to(home):
         )
 
 
+def test_a_refresh_lists_what_the_build_listed():
+    rows = sample.left_out()
+    snapshot = build.make_snapshot({"Account A": rows}, [], today=sample.TODAY, saved=sample.TODAY)
+    kept = snapshot["history"]["Account A"]["rows"]
+    again = engine.build_trades(kept, "Account A", today=sample.TODAY, year="")
+    assert again["left_out"] == snapshot["left_out"]
+
+
 def test_an_account_with_no_activity_yet_asks_for_everything(home):
     reply(home / "b.txt", ACCOUNTS[1]["id"], [])
     seed = block(run(home, *FILES), "seed-data")
@@ -121,6 +129,13 @@ def test_a_position_takes_its_underlying_from_the_fill_that_opened_it():
     live = build.price_positions(rows, {"Account A"}, "x")
     snapshot = build.make_snapshot({"Account A": [fill]}, live, today="2026-12-18", saved="x")
     assert [p["underlying"] for p in snapshot["live"]] == ["TEST"]
+
+
+def test_what_each_account_leaves_out_is_kept():
+    close = sample.fill("2026-12-01", "DEMO 2027-01-15 P 200", sample.STC, -1, 90.0)
+    rows = {"Account A": [close], "Account B": [close]}
+    snapshot = build.make_snapshot(rows, [], today="2026-12-18", saved="x")
+    assert [x["account"] for x in snapshot["left_out"]] == ["Account A", "Account B"]
 
 
 def test_a_short_gains_when_its_price_falls():
