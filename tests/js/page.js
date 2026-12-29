@@ -125,14 +125,19 @@ function database(docs = {}) {
     docs[id] = structuredClone(next);
     watching.forEach((w) => w.next(snapshot()));
   };
+  const turns = {};
   const db = {
-    docs, watching, snapshot, broken: '',
+    docs, watching, snapshot, broken: '', busy: false, onTurn() {},
     collection: (name) => {
       if (name !== 'notes') throw new TypeError(name);
       return {
         doc: (id) => ({
           get: async () => read(id),
           set: (data) => write(id, data),
+          acquire: async ({ holder }) => {
+            db.onTurn();
+            return { acquired: !db.busy && (turns[id] ??= holder) === holder };
+          },
           update: async (data) => {
             if (!(id in docs)) throw Object.assign(new Error('no such document'), { code: 'invalid_argument' });
             return write(id, merge(docs[id], data));

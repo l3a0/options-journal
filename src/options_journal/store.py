@@ -48,8 +48,9 @@ class Store:
 
     def replace_activities(self, account_id, rows, saved, *, allow_fewer=False):
         """Take a whole history in place of the stored one, unless it has lost some of it."""
-        had = len(self.activities(account_id) or [])
-        _refuse_loss("activities", had, len(rows), allow_fewer)
+        has = {row.get("id") for row in rows}
+        lost = [r for r in self.activities(account_id) or [] if r.get("id") not in has]
+        _refuse_loss("activities", lost, allow_fewer)
         self.db.execute("DELETE FROM activities WHERE account_id = ?", (account_id,))
         self.db.executemany(
             "INSERT INTO activities VALUES (?, ?)", [(account_id, json.dumps(r)) for r in rows]
@@ -61,8 +62,12 @@ class Store:
 
     def replace_notes(self, backup, *, allow_fewer=False):
         """Take the page's notes, review log and stop setting in place of the stored ones."""
-        notes = backup["entries"]
-        _refuse_loss("notes", len(self.notes()), len(notes), allow_fewer)
+        notes, reviews = backup["entries"], backup.get("reviews") or []
+        # A note cleared on the page arrives as null, and a null stored here is no loss.
+        lost = [k for k, note in self.notes().items() if note and _older(notes.get(k, {}), note)]
+        _refuse_loss("notes", lost, allow_fewer)
+        kept = (self.state("page") or {}).get("reviews") or []
+        _refuse_loss("reviews", [r for r in kept if r not in reviews], allow_fewer)
         self.db.execute("DELETE FROM notes")
         self.db.executemany(
             "INSERT INTO notes VALUES (?, ?)", [(k, json.dumps(n)) for k, n in notes.items()]
@@ -88,11 +93,15 @@ def refresh_from(rows):
     return (date.fromisoformat(max(days)) - OVERLAP).isoformat() if days else None
 
 
-def _refuse_loss(what, had, has, allow_fewer):
-    if has < had and not allow_fewer:
+def _older(new, stored):
+    return new is not None and new.get("ts", -1) < stored.get("ts", 0)
+
+
+def _refuse_loss(what, lost, allow_fewer):
+    if lost and not allow_fewer:
         raise StoreError(
-            f"{had} {what} are stored and the new file has {has}. "
-            "Add --allow-fewer if that is right. The bucket keeps the version before."
+            f"{len(lost)} stored {what} are missing from the new file, or older in it. "
+            "If that is right, pass this file on its own with --allow-fewer."
         )
 
 

@@ -58,11 +58,13 @@ uv run options-journal history-a.json history-b.json positions.json notes.json
 
 It writes `build/journal.html` in the data folder. The built page holds every
 trade, so it is as private as the data. With no files it rebuilds the page from
-what is stored. A history or a notes file that holds fewer entries than the
-stored one is refused, unless `--allow-fewer` says it is right.
+what is stored. A history or a notes file that lacks something already stored, or
+holds an older copy of a note, is refused unless `--allow-fewer` says it is right.
 
 [The refresh skill](.claude/skills/refresh-journal/SKILL.md) has a Claude Code
-session do all of this and update the page on claude.ai.
+session do all of this and update the page on claude.ai. Notes written on that
+page reach `journal.db` and the bucket only when it runs, because a page cannot
+write to either.
 
 ### On claude.ai
 
@@ -84,11 +86,18 @@ The page needs three permissions when it is published: `db`, `downloads`, and
 that can read and save the journal's one file and delete nothing.
 
 ```bash
-aws cloudformation deploy --stack-name options-journal --template-file infra/storage.yml --capabilities CAPABILITY_IAM --parameter-overrides OwnerArn=ARN_OF_YOUR_USER
+aws cloudformation deploy --region us-east-1 --stack-name options-journal --template-file infra/storage.yml --capabilities CAPABILITY_IAM --parameter-overrides OwnerArn=ARN_OF_YOUR_USER
 ```
 
-Then add a profile for the role to `~/.aws/config`, with the role the stack
-printed, and name both in the settings file.
+This prints the bucket's name and the role.
+
+```bash
+aws cloudformation describe-stacks --region us-east-1 --stack-name options-journal --query "Stacks[0].Outputs"
+```
+
+Add a profile for the role to `~/.aws/config`, and name the bucket and the
+profile in the settings file. When the user belongs to another AWS account, that
+account must also allow it to assume the role.
 
 ```ini
 [profile options-journal]
@@ -106,16 +115,23 @@ aws s3api list-object-versions --bucket BUCKET --prefix journal.db --profile opt
 ```
 
 ```bash
-aws s3api get-object --bucket BUCKET --key journal.db --version-id VERSION old.db --profile options-journal
+aws s3api get-object --bucket BUCKET --key journal.db --version-id VERSION ~/.local/share/options-journal/old.db --profile options-journal
 ```
 
 ```bash
-aws s3api put-object --bucket BUCKET --key journal.db --body old.db --profile options-journal
+aws s3api put-object --bucket BUCKET --key journal.db --body ~/.local/share/options-journal/old.db --profile options-journal
 ```
 
-Notes live in the page once it is published, so an earlier version's notes go
-back there too. `uv run options-journal --notes-out notes.json` writes the
-stored ones to a file that the page's Restore notes button reads.
+Notes live in the page once it is published, so an earlier version's notes have
+to go back there too. This writes the stored ones to a file.
+
+```bash
+uv run options-journal --notes-out ~/.local/share/options-journal/notes.json
+```
+
+The page's Restore notes button reads that file and brings back notes that are
+missing or cleared. Where both have a note it keeps the newer one, so copy a note
+that was overwritten out of the file by hand.
 
 ## Before the first push from a clone
 

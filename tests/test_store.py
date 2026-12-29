@@ -126,10 +126,13 @@ def test_a_history_that_lost_rows_is_refused_unless_asked_for(home):
     page = run(home, *FILES)
     rows = sample.activities()["Account A"]
     reply(home / "a.txt", ACCOUNTS[0]["id"], rows[:-1])
-    with pytest.raises(
-        SystemExit, match=f"{len(rows)} activities are stored .* has {len(rows) - 1}"
-    ):
+    with pytest.raises(SystemExit, match="1 stored activities are missing"):
         run(home, "a.txt")
+    # A new row must not hide the loss of an old one.
+    reply(home / "a.txt", ACCOUNTS[0]["id"], [*rows[:-1], {**rows[-1], "id": "new"}])
+    with pytest.raises(SystemExit, match="1 stored activities are missing"):
+        run(home, "a.txt")
+    reply(home / "a.txt", ACCOUNTS[0]["id"], rows[:-1])
     assert run(home) == page
     args = ["--config", str(home / "config.json"), "--data", str(home / "data")]
     build.main([str(home / "a.txt"), *args, "--today", sample.TODAY, "--allow-fewer"])
@@ -144,9 +147,55 @@ def test_notes_are_stored_whole_and_come_back_as_they_went_in(home):
     build.main([*args, "--today", sample.TODAY, "--notes-out", str(out)])
     assert json.loads(out.read_text()) == {**NOTES, "version": 1}
     assert "sold too early" not in page
-    save(home / "notes.json", {**NOTES, "entries": {}})
-    with pytest.raises(SystemExit, match="1 notes are stored and the new file has 0"):
+    assert out.stat().st_mode & 0o777 == 0o600
+
+
+REVIEW = {"type": "daily", "at": "2026-10-01"}
+
+
+@pytest.mark.parametrize(
+    ("later", "message"),
+    [
+        ({"entries": {"other": NOTE}}, "1 stored notes are missing"),
+        ({"entries": {"key": {**NOTE, "ts": 0}}}, "1 stored notes are .* older"),
+        ({"reviews": []}, "1 stored reviews are missing"),
+        ({"entries": {"key": None, "other": NOTE}}, None),  # cleared on the page
+        ({"entries": {"key": {**NOTE, "ts": 2}}}, None),
+    ],
+)
+def test_notes_that_lost_some_are_refused(home, later, message):
+    notes = {**NOTES, "reviews": [REVIEW]}
+    save(home / "notes.json", notes)
+    run(home, *FILES, "notes.json")
+    save(home / "notes.json", notes | later)
+    if message:
+        with pytest.raises(SystemExit, match=message):
+            run(home, "notes.json")
+    else:
         run(home, "notes.json")
+        # A null stored for a cleared note is not a note to lose.
+        rest = {k: note for k, note in later["entries"].items() if note}
+        save(home / "notes.json", {**notes, "entries": rest})
+        run(home, "notes.json")
+
+
+def test_a_journal_the_bucket_never_held_is_not_replaced(home, bucket):
+    run(home, *FILES)
+    settings = json.loads((home / "config.json").read_text())
+    save(home / "config.json", sample.CONFIG)
+    save(home / "notes.json", NOTES)
+    run(home, *FILES, "notes.json", data="laptop")
+    save(home / "config.json", settings)
+    before = (home / "laptop" / "journal.db").read_bytes()
+    with pytest.raises(SystemExit, match="was never in the bucket"):
+        run(home, data="laptop")
+    assert (home / "laptop" / "journal.db").read_bytes() == before
+
+
+def test_the_data_folder_is_closed_to_other_users(home):
+    (home / "data").mkdir(mode=0o755)
+    run(home, *FILES)
+    assert (home / "data").stat().st_mode & 0o777 == 0o700
 
 
 def test_the_pages_own_database_can_be_stored(home):
@@ -154,14 +203,14 @@ def test_the_pages_own_database_can_be_stored(home):
     documents = {
         "2026-10": {"notes": {"key": NOTE, "cleared": None}},
         "2026-11": {"notes": {"other": NOTE}},
-        "review-log": {"reviews": [{"type": "daily", "at": "x"}], "stopPct": 40},
+        "review-log": {"reviews": {"daily|x": REVIEW}, "stopPct": 40},
     }
     lines = [json.dumps({"notice": "data", "id": i, "data": d}) for i, d in documents.items()]
     (home / "listing.txt").write_text("\n".join(lines) + "\n", "utf-8")
     run(home, *FILES, "listing.txt")
     store = Store(home / "data" / "journal.db")
     assert store.notes() == {"key": NOTE, "cleared": None, "other": NOTE}
-    assert store.backup()["reviews"] == documents["review-log"]["reviews"]
+    assert store.backup()["reviews"] == [REVIEW]
     assert store.backup()["stopPct"] == 40
     store.close()
 

@@ -347,20 +347,16 @@ test('an open position is flagged once it is losing after more than seven days',
 });
 
 test('the year picked limits the tables, and the to-date figures stay on today', () => {
-  const kept = {};
-  const page = openPage(PAGE, { kept });
+  const page = openPage(PAGE);
   const ytd = page.kpi('kpi-ytd');
   const of = (year) => page.seed.trades.filter((t) => t.exit_date.startsWith(year)).length;
   assert.ok(of('2025') > 0 && of('2026') > 0);
   pickYear(page, '2025');
   assert.equal(page.rows('journal-table'), of('2025'));
   assert.equal(page.kpi('kpi-ytd'), ytd);
-  assert.equal(openPage(PAGE, { kept }).rows('journal-table'), of('2025')); // it is remembered
   pickYear(page, 'ALL');
   assert.equal(page.rows('journal-table'), page.seed.trades.length);
   assert.match(page.html('#year-pick'), /value="2026".*value="2025".*value="ALL"/);
-  // A remembered year with no trades left falls back to the year in the settings.
-  assert.equal(openPage(PAGE, { storage: { 'optionsTradeJournal.year': '1999' } }).rows('journal-table'), of('2026'));
 });
 
 const backupFile = (entries, reviews = []) => JSON.stringify(
@@ -401,7 +397,7 @@ const online = async (docs = {}, more = {}) => {
 };
 
 test('on claude.ai the notes come from the database, and none are kept in the browser', async () => {
-  const { page, db } = await online({ [MONTH]: { notes: { [KEY]: NOTE } }, 'review-log': { reviews: [], stopPct: 80 } });
+  const { page, db } = await online({ [MONTH]: { notes: { [KEY]: NOTE } }, 'review-log': { reviews: {}, stopPct: 80 } });
   assert.match(page.node('#prog-pct').textContent, /^1 \//);
   assert.equal(page.node('#notes-alert').textContent, '');
   assert.equal(page.run('riskOf({ entry_cash: 200 })'), 160);
@@ -411,7 +407,7 @@ test('on claude.ai the notes come from the database, and none are kept in the br
   assert.equal(db.docs[month].notes[OTHER].notes, 'from here');
   assert.deepEqual(db.docs[MONTH].notes[KEY], NOTE);
   assert.match(page.node('#prog-pct').textContent, /^2 \//);
-  assert.equal(db.docs['review-log'].reviews.length, 1);
+  assert.deepEqual(Object.values(db.docs['review-log'].reviews).map((r) => r.type), ['daily']);
   assert.equal(db.docs['review-log'].stopPct, 80);
   page.run(`openEditor(${JSON.stringify(OTHER)})`);
   await page.node('#m-clear').fire('click');
@@ -432,6 +428,73 @@ test('two devices do not undo each other', async () => {
   assert.match(first.node('#m-error').textContent, /Another window/);
   assert.equal(first.node('#m-notes').value, 'short');
   assert.equal(db.docs[MONTH].notes[KEY].notes, 'the longer one');
+});
+
+test('two devices adding the first notes and reviews of a month keep both', async () => {
+  const { page: first, db } = await online();
+  const { page: second } = await online({}, { db });
+  const save = () => first.run(`writeNote(${JSON.stringify(KEY)}, {notes:'one', ts:1}, '')`);
+  db.busy = true; // the other device is creating the month
+  assert.match(await save(), /try again/);
+  assert.deepEqual(db.docs, {});
+  db.busy = false;
+  db.onTurn = () => { db.docs[MONTH] = { notes: { [KEY.replace('DEMO', 'FAKE')]: { notes: 'two', ts: 1 } } }; };
+  assert.equal(await save(), '');
+  assert.deepEqual(Object.values(db.docs[MONTH].notes).map((n) => n.notes).sort(), ['one', 'two']);
+  db.onTurn = () => {};
+  await first.run("logReviewCascade('monthly')");
+  await Promise.all([first.run("writeLog({reviews:[{type:'daily', at:'2026-01-01'}]})"),
+    second.run("writeLog({reviews:[{type:'daily', at:'2026-01-02'}], stopPct:80})")]);
+  assert.equal(Object.keys(db.docs['review-log'].reviews).length, 5);
+  assert.equal(first.get('loadReviews()').length, 5);
+});
+
+test('a copy kept from an earlier visit is shown, and nothing is written from it', async () => {
+  const db = Object.assign(database({ [MONTH]: { notes: { [KEY]: { ...NOTE, ts: 99 } } },
+    'review-log': { reviews: { a: { type: 'monthly', at: '2026-01-01' } } } }), { slow: true });
+  const before = structuredClone(db.docs);
+  const { page, files } = await online({}, { db });
+  const old = database({ [MONTH]: { notes: { [KEY]: NOTE } } });
+  db.watching[0].next(old.snapshot(true));
+  assert.match(page.node('#prog-pct').textContent, /^1 \//);
+  assert.match(page.node('#notes-alert').textContent, /Loading the notes/);
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  assert.equal(page.node('#m-notes').value, 'x');
+  await page.node('#m-save').fire('click');
+  assert.match(page.node('#m-error').textContent, /have not loaded/);
+  await page.run("logReview('daily')");
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [KEY]: { notes: 'old', ts: 5 } }))})`);
+  page.node('#save-notes').fire('click');
+  await settle();
+  assert.deepEqual(files, []);
+  assert.deepEqual(db.docs, before);
+});
+
+test('a restore keeps a newer note another device saved a moment ago', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  db.docs[MONTH].notes[KEY] = { notes: 'from the phone', ts: 9 }; // not yet told to this page
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [KEY]: { notes: 'old', ts: 5 } }))})`);
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'from the phone');
+  assert.match(page.text('#status'), /0 notes restored\. 1 were already here/);
+});
+
+test('words typed while a note is being saved keep the editor open', async () => {
+  const { page, db } = await online();
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  page.node('#m-notes').value = 'first half';
+  const saving = page.node('#m-save').fire('click');
+  page.node('#m-notes').value = 'first half and the second';
+  await saving;
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'first half');
+  assert.ok(page.node('#overlay').classList.contains('open'));
+  assert.match(page.node('#m-error').textContent, /not saved yet/);
+  await page.node('#m-save').fire('click');
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'first half and the second');
+  assert.ok(!page.node('#overlay').classList.contains('open'));
+});
+
+test('an address in an error is shown without what follows its question mark', () => {
+  assert.equal(openPage(PAGE).run("why({message:'failed: /api/v1/x?userSecret=abc&b=1 (refused)'})"), 'failed: /api/v1/x (refused)');
 });
 
 test('a note claude.ai does not store stays in the open editor', async () => {
@@ -460,6 +523,8 @@ test('until the notes arrive the page says so and saves nothing', async () => {
   assert.deepEqual(db.docs[MONTH].notes[KEY], NOTE);
   db.watching[0].error({ code: 'permission_denied' });
   assert.match(page.node('#notes-alert').textContent, /stopped updating \(permission_denied\)/);
+  page.node('#save-notes').fire('click');
+  assert.match(page.text('#status'), /no file was saved/);
   const none = await online({}, { parts: { db: null } });
   assert.match(none.page.node('#notes-alert').textContent, /cannot be opened/);
 });

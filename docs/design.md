@@ -121,6 +121,10 @@ document may hold 256 KiB. A cleared note is stored as null, because a page can
 change a field there but not remove one. One more document holds the review log
 and the stop setting.
 
+A page on claude.ai cannot write to the bucket. Its notes are copied there when
+the [refresh skill](../.claude/skills/refresh-journal/SKILL.md) runs, so until
+then the page's database holds the only copy of a new note.
+
 ## How the data is stored
 
 `journal.db` is one SQLite file with every activity, the open positions, the
@@ -861,7 +865,8 @@ this repository carries a secret or a machine-specific path.
 | --- | --- | --- | --- |
 | Account ids and labels | Private, and never committed | `~/.config/options-journal/config.json` | The build and the check before a push |
 | The year the page opens on | No | `~/.config/options-journal/config.json` | The build |
-| The bucket's name and the AWS profile | Private, and never committed | `~/.config/options-journal/config.json` | The build and the check before a push |
+| The bucket's name | Private, and never committed | `~/.config/options-journal/config.json` | The build and the check before a push |
+| The AWS profile's name | Not private, and different on each computer | `~/.config/options-journal/config.json` | The build |
 | `journal.db` | Private, and never committed | The bucket, with a copy in `~/.local/share/options-journal/` | The build |
 
 SnapTrade's own credentials belong to its server and never reach this project.

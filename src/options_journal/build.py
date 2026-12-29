@@ -86,10 +86,11 @@ def _page_notes(path):
     except (OSError, ValueError, TypeError, KeyError):
         return None  # another kind of file, or one the caller will report
     log = found.pop("review-log", {})
-    if not found or not all(isinstance(d.get("notes"), dict) for d in found.values()):
+    if not lines or not all(isinstance(d.get("notes"), dict) for d in found.values()):
         return None
     entries = {key: note for month in found.values() for key, note in month["notes"].items()}
-    return {"kind": NOTES_KIND, "entries": entries} | log
+    reviews = sorted((log.pop("reviews", None) or {}).values(), key=lambda r: r["at"])
+    return {"kind": NOTES_KIND, "entries": entries, "reviews": reviews} | log
 
 
 def read_store(store, accounts):
@@ -232,19 +233,24 @@ def update(config, storage, args):
     The work happens on a copy, so files that cannot make a page change nothing that is stored.
     """
     bucket = Bucket(**storage) if storage else None
-    args.data.mkdir(mode=0o700, parents=True, exist_ok=True)
+    args.data.mkdir(parents=True, exist_ok=True)
+    args.data.chmod(0o700)
     kept = args.data / KEY
     with TemporaryDirectory(dir=args.data) as folder:
         work = Path(folder) / KEY
         tag = bucket.fetch(work) if bucket else None
         if tag is None and kept.exists():
             shutil.copy(kept, work)
+        elif tag and kept.exists() and not _in_bucket(kept):
+            raise StoreError(f"{kept} was never in the bucket, which has its own. Move it away")
         store = Store(work)
         try:
             for path in args.files:
                 add_file(store, path, config["accounts"], allow_fewer=args.allow_fewer)
             activities, live, saved = read_store(store, config["accounts"])
             notes = store.backup()
+            if bucket and args.files:
+                store.set_state("in bucket", True)
         finally:
             store.close()
         snapshot = make_snapshot(activities, live, today=args.today.isoformat(), saved=saved)
@@ -253,8 +259,17 @@ def update(config, storage, args):
             bucket.save(work, tag)
         os.replace(work, kept)
     if args.notes_out:
+        args.notes_out.touch(0o600)
         args.notes_out.write_text(json.dumps(notes), "utf-8")
     return page, snapshot
+
+
+def _in_bucket(path):
+    store = Store(path)
+    try:
+        return store.state("in bucket")
+    finally:
+        store.close()
 
 
 def main(argv=None):

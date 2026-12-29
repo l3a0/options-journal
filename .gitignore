@@ -20,5 +20,7 @@ dist/
 .claude/worktrees/
 
 # Trade data, in case any is ever put here. Built pages land in build/, ignored above.
+*.db
+*notes*.json
 *.sqlite
 *.sqlite3

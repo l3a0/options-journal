@@ -1,6 +1,6 @@
 ---
 name: refresh-journal
-description: Add new trades and prices to the options journal, save its notes, and update its private page on claude.ai. Use when asked to refresh, update or rebuild the trade journal, or when its Refresh button cannot see new trades.
+description: Back up the options journal's notes to its private bucket, add new trades and prices, and update its private page on claude.ai. Use when asked to refresh, update, rebuild or back up the trade journal, or when its Refresh button cannot see new trades.
 ---
 
 # Refresh the journal
@@ -12,7 +12,9 @@ that other devices see.
 
 Everything here is private. Never copy a reply, the notes, the built page or
 `journal.db` into the repository, and never put a trade, a total, an account
-name or an id in a commit, an issue or a pull request.
+name or an id, an AWS account or role, the bucket's name or the artifact's link
+in a commit, an issue or a pull request. Run `uv run python -m
+options_journal.leaks --text` on anything before posting it.
 
 `~/.config/options-journal/config.json` names the accounts. The artifact's link
 is in the same folder, in `artifact.txt`.
@@ -32,7 +34,7 @@ is in the same folder, in `artifact.txt`.
    `units`, `price` and `average_purchase_price`.
 3. **Get the page's notes.** Call `db_list` on the artifact's `notes` collection
    with `as_file`. When the reply gives a `nextCursor`, ask again and join the
-   files.
+   files. When it holds no documents, leave it out of step 4.
 4. **Build.** Run `uv run options-journal` with every file from steps 1 to 3. It
    saves to the bucket and prints the trade count, the total and the page's
    path. When it refuses a file that lost entries, find out why before adding

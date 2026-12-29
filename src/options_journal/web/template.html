@@ -402,7 +402,6 @@ const MISTAKES = ['Oversized','Didn’t cut loss','Moved stop/target','Chased en
 const JKEY = 'optionsTradeJournal.v1';
 const RKEY = 'optionsTradeJournal.reviews.v1';
 const SKEY = 'optionsTradeJournal.stopPct';
-const YKEY = 'optionsTradeJournal.year';
 
 // ---------- storage ----------
 // On claude.ai the notes live in the page's own private database, so every device shows the same
@@ -411,7 +410,8 @@ const YKEY = 'optionsTradeJournal.year';
 const HOSTED = !!(window.claude && window.claude.use);
 function lsGet(k){ return window.localStorage.getItem(k); }
 function lsSet(k,v){ try { window.localStorage.setItem(k,v); return true; } catch(e){ return false; } }
-// What the database holds, or null until it has answered. A note lives in the document for the
+// What the database holds, or null until it has answered. A copy kept from an earlier visit is
+// shown while waiting, and nothing is saved from it. A note lives in the document for the
 // month its trade closed in, and a cleared one is stored as null.
 let hosted = null;
 let hostedProblem = 'Loading the notes…';
@@ -419,7 +419,8 @@ const LOG = 'review-log';   // the one document that holds the review log and th
 const monthOf = (id) => id.split('|')[3].slice(0,7);
 // The database gives a note's fields back in its own order, so notes are compared as sorted text.
 const textOf = (note) => note ? JSON.stringify(note, Object.keys(note).sort()) : '';
-const why = (e) => (e && (e.message || e.code)) || 'error';
+// An address in an error can hold a key after its question mark, so that part is left out.
+const why = (e) => String((e && (e.message || e.code)) || 'error').replace(/\?\S*/g, '');
 // The saved notes, or null when what is saved cannot be read. Nothing is ever written over that.
 function readNotes(){
   if(HOSTED) return hosted && hosted.notes;
@@ -436,7 +437,7 @@ async function writeNote(id, note, before){
     try {
       const doc=hosted.docs.doc(monthOf(id)), now=await doc.get();
       if(textOf(((now.data()||{}).notes||{})[id])!==before) return CHANGED;
-      await merge(doc, now.exists, {notes:{[id]:note}});
+      await writeDoc(doc, now, {notes:{[id]:note}});
     } catch(e){ return 'claude.ai did not store the note ('+why(e)+'). Copy the text before closing.'; }
   } else {
     if(textOf(notes[id])!==before) return CHANGED;
@@ -446,17 +447,30 @@ async function writeNote(id, note, before){
   }
   return '';
 }
-// update() leaves the document's other notes alone, and refuses a document that is not there yet.
-const merge = (doc, exists, data) => exists ? doc.update(data) : doc.set(data);
+// Adds `data` to a document that was just read as `now`. update() leaves the rest of it alone but
+// needs it to exist, and set() replaces it all. So one device at a time may create it, empty.
+async function writeDoc(doc, now, data){
+  if(!now.exists){
+    const turn=await doc.acquire({holder:String(Math.random()), ttlMs:60000});
+    if(!turn.acquired) throw new Error('another device is saving too, so try again in a minute');
+    if(!(await doc.get()).exists) await doc.set({});
+  }
+  await doc.update(data);
+}
 // The review log, or null when it cannot be read, which is never written over either.
 function readReviews(){
   if(HOSTED) return hosted && hosted.reviews;
   try { const r=JSON.parse(lsGet(RKEY)||'[]'); return Array.isArray(r) ? r : null; } catch(e){ return null; }
 }
 function loadReviews(){ return readReviews() || []; }
-async function writeLog(data){
-  if(!HOSTED) return lsSet(RKEY, JSON.stringify(data.reviews)) ? '' : 'This browser refused to store the review.';
-  try { const doc=hosted.docs.doc(LOG); await merge(doc, (await doc.get()).exists, data); return ''; }
+// Adds reviews to the log, and on claude.ai also takes the stop setting. The database holds each
+// review under its own name, so two devices adding some at once both keep theirs.
+async function writeLog({reviews=[], ...rest}){
+  if(!HOSTED) return lsSet(RKEY, JSON.stringify([...readReviews(), ...reviews])) ? '' : 'This browser refused to store the review.';
+  try {
+    const doc=hosted.docs.doc(LOG);
+    await writeDoc(doc, await doc.get(), {reviews:Object.fromEntries(reviews.map(r=>[r.type+'|'+r.at, r])), ...rest}); return '';
+  }
   catch(e){ return 'claude.ai did not store the review log ('+why(e)+').'; }
 }
 function loadStopPct(){ try { const v=+lsGet(SKEY); return v>0 ? v : 50; } catch(e){ return 50; } }
@@ -472,10 +486,11 @@ async function openDatabase(){
     const next={docs, notes:{}, reviews:[]};
     for(const d of snap.docs){
       const data=d.data();
-      if(d.id===LOG){ next.reviews=data.reviews||[]; if(data.stopPct>0) showStop(data.stopPct); }
+      if(d.id===LOG){ next.reviews=Object.values(data.reviews||{}); if(data.stopPct>0) showStop(data.stopPct); }
       else for(const [id,note] of Object.entries(data.notes||{})) if(note) next.notes[id]=note;
     }
-    hosted=next; ann=next.notes; renderAll();
+    if(hosted || !snap.metadata.fromCache) hosted=next;
+    ann=next.notes; renderAll();
   }, (e)=>{ clearTimeout(late); hostedProblem='The notes stopped updating ('+why(e)+'). Reload the page.'; renderNotesAlert(); });
 }
 let ann = readNotes() || {};
@@ -493,7 +508,7 @@ let charts = {};
 let fStatus='all', fStruct='', fSym='';
 let editing = null; // tradeId currently in modal
 let opened;         // that trade's stored note as text, from when the modal opened
-let currentYear = (()=>{ try { return lsGet(YKEY) || CONFIG.year; } catch(e){ return CONFIG.year; } })();   // or 'ALL'
+let currentYear = CONFIG.year;   // or 'ALL'
 
 // ---------- helpers ----------
 // Broker text, settings and notes go through esc() wherever they are put into HTML.
@@ -548,7 +563,6 @@ function viewTrades(){ return currentYear==='ALL'? accountTrades() : accountTrad
 // Every year that has a closed trade, with this year and the settings' year, newest first.
 function renderYears(){
   const years=[...new Set([...allTrades.map(t=>t.exit_date.slice(0,4)), CONFIG.year, todayStr().slice(0,4)])].sort().reverse();
-  if(currentYear!=='ALL' && !years.includes(currentYear)) currentYear=CONFIG.year;
   const pick=document.getElementById('year-pick');
   pick.innerHTML=[...years.map(y=>`<option value="${esc(y)}">Closed in ${esc(y)}</option>`), '<option value="ALL">Every year</option>'].join('');
   pick.value=currentYear;
@@ -827,7 +841,7 @@ function updateRiskLbl(){
 }
 function openEditor(id){
   editing=id; const t=tradeById(id); if(!t) return;
-  const x=(readNotes()||{})[id]||{}; opened=textOf((readNotes()||{})[id]);
+  const held=(readNotes()||ann)[id], x=held||{}; opened=textOf(held);
   document.getElementById('m-title').textContent='Journal: '+t.market;
   document.getElementById('m-sub').textContent = `${t.account} · ${t.structure} · ${t.side} · entry ${t.entry_date} → exit ${t.exit_date} · P/L ${fmt$(t.trade_pl)} · R ${t.r==null?'n/a':fmtN(t.r,2)}`;
   document.getElementById('m-setup').value = x.setup||'';
@@ -850,16 +864,16 @@ function openEditor(id){
   document.getElementById('overlay').classList.add('open');
 }
 function closeEditor(){ document.getElementById('overlay').classList.remove('open'); editing=null; }
-async function saveEditor(){
-  if(!editing) return;
+function readEditor(){
   const mistakes=[...document.querySelectorAll('#m-mistakes .chip.on')].map(e=>e.textContent);
   const gradeBtn=document.querySelector('#m-grade button.on'); const planBtn=document.querySelector('#m-plan button.on');
   const emo=+document.getElementById('m-emo').value;
-  const obj={ setup:document.getElementById('m-setup').value.trim(), notes:document.getElementById('m-notes').value.trim(),
+  return { setup:document.getElementById('m-setup').value.trim(), notes:document.getElementById('m-notes').value.trim(),
     mistakes, grade: gradeBtn?gradeBtn.dataset.g:'', plan: planBtn?planBtn.dataset.p:'',
     emotion: emo, pop: +document.getElementById('m-pop').value||0, risk: +document.getElementById('m-risk').value||0,
     rolled: document.getElementById('m-rolled').dataset.on==='1', ts: Date.now() };
-  if(await finishEdit(obj)) await logReview('daily');
+}
+async function saveEditor(){ if(editing && await finishEdit(readEditor())) await logReview('daily');
 }
 async function clearEditor(){ if(editing) await finishEdit(null); }
 let saving = false;
@@ -871,7 +885,11 @@ async function finishEdit(note){
   const problem=await writing.finally(()=>{ saving=false; });
   if(editing===id) error.textContent=problem;
   if(problem) return false;   // the editor stays open with the text still in it
-  if(editing===id) closeEditor();
+  if(editing===id){
+    // Something typed while the save was on its way is not in it, so the editor stays open.
+    if(note && textOf({...readEditor(), ts:note.ts})!==textOf(note)){ opened=textOf(note); error.textContent='What was typed while saving is not saved yet. Save again.'; }
+    else closeEditor();
+  }
   renderAll(); return true;
 }
 
@@ -1061,7 +1079,7 @@ function showStop(v){ stopPct=v; document.getElementById('stop-slider').value=v;
 showStop(stopPct);
 document.getElementById('stop-slider').addEventListener('input',e=>{ showStop(+e.target.value); if(!HOSTED) lsSet(SKEY,String(stopPct)); renderAll(); });
 document.getElementById('stop-slider').addEventListener('change',async()=>{ if(hosted){ reviewProblem=await writeLog({stopPct}); renderNotesAlert(); } });
-document.getElementById('year-pick').addEventListener('change',e=>{ currentYear=e.target.value; lsSet(YKEY,currentYear); renderAll(); });
+document.getElementById('year-pick').addEventListener('change',e=>{ currentYear=e.target.value; renderAll(); });
 document.getElementById('m-emo').addEventListener('input',e=>{ document.getElementById('emo-val').textContent= e.target.value>0?e.target.value:'–'; });
 document.querySelectorAll('#m-grade button').forEach(b=> b.addEventListener('click',()=>{ const on=b.classList.contains('on'); document.querySelectorAll('#m-grade button').forEach(x=>x.classList.remove('on')); if(!on)b.classList.add('on'); }));
 document.querySelectorAll('#m-plan button').forEach(b=> b.addEventListener('click',()=>{ const on=b.classList.contains('on'); document.querySelectorAll('#m-plan button').forEach(x=>x.classList.remove('on')); if(!on)b.classList.add('on'); }));
@@ -1079,7 +1097,7 @@ async function logReviews(...types){
   reviewProblem='';
   const r=readReviews(), at=new Date().toISOString();
   const missing=types.filter(type=>r && !r.some(x=>x && x.type===type && reviewDate(x)===todayStr()));
-  if(missing.length) reviewProblem=await writeLog({reviews:[...r, ...missing.map(type=>({type, at}))]});
+  if(missing.length) reviewProblem=await writeLog({reviews:missing.map(type=>({type, at}))});
   renderProgress();
 }
 function logReview(type){ return logReviews(type); }
@@ -1110,7 +1128,7 @@ async function saveFile(filename, data){
 }
 document.getElementById('save-notes').addEventListener('click',()=>{
   const notes=readNotes(), reviews=readReviews();
-  if(!notes||!reviews) return say('The notes cannot be read, so there is nothing to save.');
+  if(!notes||!reviews||(HOSTED&&hostedProblem)) return say('The notes may be missing or old here, so no file was saved.');
   saveFile('options-journal-notes-'+todayStr()+'.json', JSON.stringify({kind:BACKUP, version:1, saved_at:new Date().toISOString(), stopPct, entries:notes, reviews}));
 });
 const BACKUP='options-trade-journal-backup';
@@ -1120,16 +1138,26 @@ async function restoreNotes(text){
   if(!file || file.kind!==BACKUP || !file.entries) return say('That file is not one this page saved, so nothing was changed.');
   const notes=readNotes(), reviews=readReviews();
   if(!notes||!reviews) return say('The notes here cannot be read, so nothing was changed.');
-  const newer=Object.entries(file.entries).filter(([id,n])=>n && !(notes[id] && (notes[id].ts||0)>=(n.ts||0)));
+  const newer=(held)=>([id,n])=>n && !(held[id] && (held[id].ts||0)>=(n.ts||0));
+  const entries=Object.entries(file.entries); let restored=0;
   const seen=new Set(reviews.map(r=>r.type+r.at)), added=(file.reviews||[]).filter(r=>!seen.has(r.type+r.at));
   try {
     if(HOSTED){
-      const months={}; for(const [id,n] of newer) (months[monthOf(id)] ??= {})[id]=n;
-      for(const [month,some] of Object.entries(months)){ const doc=hosted.docs.doc(month); await merge(doc, (await doc.get()).exists, {notes:some}); }
-    } else if(!lsSet(JKEY, JSON.stringify(ann={...notes, ...Object.fromEntries(newer)}))) throw new Error('this browser refused to store them');
-    const problem=added.length ? await writeLog({reviews:[...reviews, ...added]}) : '';
+      for(const month of new Set(entries.map(([id])=>monthOf(id)))){
+        // Compared with the notes stored right now, which another device may have just changed.
+        const doc=hosted.docs.doc(month), now=await doc.get();
+        const some=entries.filter(([id])=>monthOf(id)===month).filter(newer((now.data()||{}).notes||{}));
+        if(some.length) await writeDoc(doc, now, {notes:Object.fromEntries(some)});
+        restored+=some.length;
+      }
+    } else {
+      const some=entries.filter(newer(notes)); restored=some.length;
+      if(!lsSet(JKEY, JSON.stringify({...notes, ...Object.fromEntries(some)}))) throw new Error('this browser refused to store them');
+      ann=readNotes();
+    }
+    const problem=added.length ? await writeLog({reviews:added}) : '';
     if(problem) throw new Error(problem);
-    say(newer.length+' notes restored. '+(Object.keys(file.entries).length-newer.length)+' were already here.');
+    say(restored+' notes restored. '+(entries.length-restored)+' were already here.');
   } catch(e){ say('Some notes were not restored ('+why(e)+'). Restoring the file again is safe.'); }
   renderAll();
 }
