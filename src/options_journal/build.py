@@ -86,9 +86,11 @@ def _page_notes(path):
     except (OSError, ValueError, TypeError, KeyError):
         return None  # another kind of file, or one the caller will report
     log = found.pop("review-log", {})
-    if not lines or not all(isinstance(d.get("notes"), dict) for d in found.values()):
+    # A month is empty when the page created it and then lost its connection.
+    months = [d.get("notes", {}) for d in found.values()]
+    if not lines or not all(isinstance(notes, dict) for notes in months):
         return None
-    entries = {key: note for month in found.values() for key, note in month["notes"].items()}
+    entries = {key: note for notes in months for key, note in notes.items()}
     reviews = sorted((log.pop("reviews", None) or {}).values(), key=lambda r: r["at"])
     return {"kind": NOTES_KIND, "entries": entries, "reviews": reviews} | log
 
@@ -242,15 +244,15 @@ def update(config, storage, args):
         if tag is None and kept.exists():
             shutil.copy(kept, work)
         elif tag and kept.exists() and not _in_bucket(kept):
-            raise StoreError(f"{kept} was never in the bucket, which has its own. Move it away")
+            raise StoreError(f"{kept} holds changes the bucket does not. Move it away first")
         store = Store(work)
         try:
             for path in args.files:
                 add_file(store, path, config["accounts"], allow_fewer=args.allow_fewer)
             activities, live, saved = read_store(store, config["accounts"])
             notes = store.backup()
-            if bucket and args.files:
-                store.set_state("in bucket", True)
+            if args.files:
+                store.set_state("in bucket", bool(bucket))
         finally:
             store.close()
         snapshot = make_snapshot(activities, live, today=args.today.isoformat(), saved=saved)

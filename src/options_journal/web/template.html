@@ -448,12 +448,12 @@ async function writeNote(id, note, before){
   return '';
 }
 // Adds `data` to a document that was just read as `now`. update() leaves the rest of it alone but
-// needs it to exist, and set() replaces it all. So one device at a time may create it, empty.
+// needs it to exist, and set() replaces it all. So one device at a time may create it.
 async function writeDoc(doc, now, data){
   if(!now.exists){
     const turn=await doc.acquire({holder:String(Math.random()), ttlMs:60000});
     if(!turn.acquired) throw new Error('another device is saving too, so try again in a minute');
-    if(!(await doc.get()).exists) await doc.set({});
+    if(!(await doc.get()).exists) return doc.set(data);
   }
   await doc.update(data);
 }
@@ -840,7 +840,7 @@ function updateRiskLbl(){
   else lbl.textContent='auto: '+(t&&t.autoRisk!=null?('$'+Math.round(t.autoRisk)+' / '+stopPct+'%'):'n/a');
 }
 function openEditor(id){
-  editing=id; const t=tradeById(id); if(!t) return;
+  editing=id; opening++; const t=tradeById(id); if(!t) return;
   const held=(readNotes()||ann)[id], x=held||{}; opened=textOf(held);
   document.getElementById('m-title').textContent='Journal: '+t.market;
   document.getElementById('m-sub').textContent = `${t.account} · ${t.structure} · ${t.side} · entry ${t.entry_date} → exit ${t.exit_date} · P/L ${fmt$(t.trade_pl)} · R ${t.r==null?'n/a':fmtN(t.r,2)}`;
@@ -876,16 +876,16 @@ function readEditor(){
 async function saveEditor(){ if(editing && await finishEdit(readEditor())) await logReview('daily');
 }
 async function clearEditor(){ if(editing) await finishEdit(null); }
-let saving = false;
+let saving = false, opening = 0;   // opening counts how often the editor was opened
 async function finishEdit(note){
   if(saving) return false;
-  const id=editing, error=document.getElementById('m-error');
+  const id=editing, turn=opening, error=document.getElementById('m-error');
   saving=true; error.textContent = HOSTED ? 'Saving…' : '';
   const writing=writeNote(id, note, opened);
   const problem=await writing.finally(()=>{ saving=false; });
   if(editing===id) error.textContent=problem;
   if(problem) return false;   // the editor stays open with the text still in it
-  if(editing===id){
+  if(editing===id && opening===turn){
     // Something typed while the save was on its way is not in it, so the editor stays open.
     if(note && textOf({...readEditor(), ts:note.ts})!==textOf(note)){ opened=textOf(note); error.textContent='What was typed while saving is not saved yet. Save again.'; }
     else closeEditor();

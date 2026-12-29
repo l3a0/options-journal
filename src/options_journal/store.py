@@ -94,7 +94,7 @@ def refresh_from(rows):
 
 
 def _older(new, stored):
-    return new is not None and new.get("ts", -1) < stored.get("ts", 0)
+    return new is not None and (not new or new.get("ts", 0) < stored.get("ts", 0))
 
 
 def _refuse_loss(what, lost, allow_fewer):

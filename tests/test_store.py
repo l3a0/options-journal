@@ -192,6 +192,15 @@ def test_notes_that_lost_some_are_refused(home, later, message):
         run(home, "notes.json")
 
 
+def test_a_note_with_no_time_can_be_saved_again_and_not_lost(home):
+    save(home / "notes.json", {**NOTES, "entries": {"key": {"notes": "an old one"}}})
+    run(home, *FILES, "notes.json")
+    run(home, "notes.json")
+    save(home / "notes.json", {**NOTES, "entries": {}})
+    with pytest.raises(SystemExit, match="1 stored notes are missing"):
+        run(home, "notes.json")
+
+
 def test_a_journal_the_bucket_never_held_is_not_replaced(home, bucket):
     run(home, *FILES)
     settings = json.loads((home / "config.json").read_text())
@@ -200,9 +209,23 @@ def test_a_journal_the_bucket_never_held_is_not_replaced(home, bucket):
     run(home, *FILES, "notes.json", data="laptop")
     save(home / "config.json", settings)
     before = (home / "laptop" / "journal.db").read_bytes()
-    with pytest.raises(SystemExit, match="was never in the bucket"):
+    with pytest.raises(SystemExit, match="holds changes the bucket does not"):
         run(home, data="laptop")
     assert (home / "laptop" / "journal.db").read_bytes() == before
+
+
+def test_changes_made_while_the_bucket_was_off_are_not_replaced(home, bucket):
+    settings = json.loads((home / "config.json").read_text())
+    run(home, *FILES)
+    save(home / "config.json", sample.CONFIG)
+    save(home / "notes.json", NOTES)
+    run(home, "notes.json")
+    save(home / "config.json", settings)
+    with pytest.raises(SystemExit, match="holds changes the bucket does not"):
+        run(home)
+    store = Store(home / "data" / "journal.db")
+    assert store.notes() == NOTES["entries"]
+    store.close()
 
 
 def test_the_data_folder_is_closed_to_other_users(home):
@@ -216,6 +239,7 @@ def test_the_pages_own_database_can_be_stored(home):
     documents = {
         "2026-10": {"notes": {"key": NOTE, "cleared": None}},
         "2026-11": {"notes": {"other": NOTE}},
+        "2026-12": {},
         "review-log": {"reviews": {"daily|x": REVIEW}, "stopPct": 40},
     }
     lines = [json.dumps({"notice": "data", "id": i, "data": d}) for i, d in documents.items()]

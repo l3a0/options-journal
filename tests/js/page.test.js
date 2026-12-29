@@ -524,6 +524,21 @@ test('words typed while a note is being saved keep the editor open', async () =>
   assert.ok(!page.node('#overlay').classList.contains('open'));
 });
 
+test('a trade opened again during its save cannot put the old words back', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: { [KEY]: NOTE } } });
+  db.quiet = true;
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  page.node('#m-notes').value = 'the new words';
+  const saving = page.node('#m-save').fire('click');
+  page.node('#m-cancel').fire('click');
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  await saving;
+  assert.equal(page.node('#m-notes').value, 'x');
+  await page.node('#m-save').fire('click');
+  assert.match(page.node('#m-error').textContent, /Another window/);
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'the new words');
+});
+
 test('an address in an error is shown without what follows its question mark', () => {
   assert.equal(openPage(PAGE).run("why({message:'failed: /api/v1/x?userSecret=abc&b=1 (refused)'})"), 'failed: /api/v1/x (refused)');
 });
