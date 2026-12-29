@@ -126,9 +126,9 @@
       if (!marked && !event && !cash && typ !== 'BUY' && typ !== 'SELL') return; // such as a move between two account types
       var why = [], repeated = a.id && seen.has(a.id);
       if (!marked && !event) { why.push('unmarked'); repeated = false; } // neither copy is in a trade
-      else if (!size) why.push('no size');
+      else if (!size) { why.push('no size'); repeated = false; }
       else if (event) { if (cash) why.push('event cash'); }
-      else if (a.amount == null || a.amount === '') why.push('no amount');
+      else if (a.amount == null || a.amount === '' || (!cash && +a.price)) why.push('no amount');
       else if (a.price == null || a.price === '') why.push('no price');
       if (repeated) why.push('repeated');
       seen.add(a.id);

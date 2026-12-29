@@ -253,6 +253,8 @@ def test_a_repeat_is_named_by_its_day_and_a_real_price_of_zero_is_not_missing():
     worthless = sample.fill("2026-05-08", "MOCK 2026-06-18 C 100", sample.BTC, 1, -0.65)
     for amount in (-0.65, 0):
         assert left_out([first, worthless | {"price": 0, "amount": amount}]) == []
+    odd_zero = worthless | {"price": 0.5, "amount": 0}
+    assert [x[0] for x in left_out([first, odd_zero])] == ["no amount"]
     symbol = {k: v for k, v in first["option_symbol"].items() if k != "ticker"}
     nameless = first | {"option_symbol": symbol, "price": None}
     assert [x[4] for x in left_out([nameless], today="2026-05-07")] == [""]

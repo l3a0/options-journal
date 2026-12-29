@@ -1062,20 +1062,21 @@ const LEFT_OUT={   // whether the totals hold it, and why it is listed
   expired:['No', 'The option has expired, and the history does not say how it ended.'],
   'no size':['No', 'The broker sent no number of contracts.'],
   'event cash':['Not its cash', 'An option ends at $0 here, and the broker sent cash with this ending.'],
-  'no amount':['In doubt', 'The broker sent no amount, so any trade it is in counts it as $0.'],
-  'no price':['In doubt', 'The broker sent no price, so any trade it is in shows a price that is wrong. Profit comes from the cash, not the price.'],
+  'no amount':['In doubt', 'The broker sent no amount, or $0 beside a price, so any trade it is in counts it as $0.'],
+  'no price':['Not affected', 'The broker sent no price. Profit comes from the cash, not the price.'],
   repeated:['In doubt', 'The history holds more than one copy of it under one id, and each copy is matched like any other fill.'],
 };
 // Follows the account and the year on screen, as the totals do.
 function renderLeftOut(){
   const rows=allLeftOut.filter(x=>(currentView==='ALL'||x.account===currentView)&&(currentYear==='ALL'||x.date.slice(0,4)===currentYear));
   document.getElementById('left-out').style.display=rows.length?'block':'none';
-  const missing=rows.filter(x=>LEFT_OUT[x.why][0]==='No').length, doubtful=rows.length-missing;
+  const missing=rows.filter(x=>LEFT_OUT[x.why][0]==='No').length, priceless=rows.filter(x=>x.why==='no price').length;
   const totals=currentYear==='ALL' ? 'the totals' : `the ${currentYear} totals`;   // the figures to date above keep to today's year
   const say=(n,one,many)=>n?[n+' '+(n===1?one:many)]:[];
   document.getElementById('left-out-count').textContent='From the broker: '+[
     ...say(missing,'entry is left out of '+totals,'entries are left out of '+totals),
-    ...say(doubtful,'entry is in doubt','entries are in doubt')].join(', and ');
+    ...say(rows.length-missing-priceless,'entry is in doubt','entries are in doubt'),
+    ...say(priceless,'entry has no price','entries have no price')].join(', ').replace(/, ([^,]*)$/, ', and $1');
   document.querySelector('#left-out-table tbody').innerHTML=rows.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.account)}</td><td>${esc(x.action)} ${fmtN(x.size,0)} ${esc(x.ticker)}</td><td class="num ${cls(x.cash)}">${fmt$(x.cash)}</td><td>${LEFT_OUT[x.why][0]}</td><td>${LEFT_OUT[x.why][1]}</td></tr>`).join('');
 }
 

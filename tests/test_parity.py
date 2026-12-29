@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -111,7 +112,9 @@ def awkward():
         nameless,
         nameless | {"option_symbol": symbol | {"expiration_date": "2027-01-15"}, "id": "y"},
         fill("2026-05-06", "TEST 2027-01-15 C 100", sto, -1, 60.0) | {"units": 0},
+        fill("2026-05-06", "TEST 2027-01-15 C 100", sto, -1, 60.0) | {"units": 0},
         fill("2026-05-07", "TEST 2027-01-15 C 100", sto, -1, 80.0),
+        fill("2026-05-08", "TEST 2027-01-15 C 110", btc, 1, 0.0) | {"price": 0.5},
         fill("2026-05-08", "TEST 2027-01-15 C 100", btc, 1, 0.0) | {"price": 0},
         fill("2026-05-08", "TEST 2027-01-15 C 105", btc, 1, -5.0) | {"amount": ""},
         fill("2026-05-04", "DEMO 2026-06-18 C 100", sample.BTO, 2, -200.0),
@@ -121,6 +124,12 @@ def awkward():
         unmarked,
         unmarked | {"id": None, "units": None, "amount": None},
         unmarked | {"id": "undated", "trade_date": None},
+        unmarked | {"id": "s1", "type": "SELL", "amount": None, "price": None},
+        expired | {"id": "e1", "units": None},
+        expired | {"id": "e2", "amount": None, "price": None},
+        {k: v for k, v in first.items() if k != "amount"} | {"id": "a1"},
+        {k: v for k, v in first.items() if k != "price"} | {"id": "a2"},
+        {k: v for k, v in first.items() if k not in {"amount", "price"}} | {"id": "a3"},
         {"id": "stock", "type": "BUY", "trade_date": "2026-05-05T00:00:00Z", "units": 10}
         | {"amount": -900.0, "price": 90.0, "option_type": None, "option_symbol": None},
     ]
@@ -212,7 +221,9 @@ def test_the_cases_reach_everything_that_can_be_left_out():
         ("2026-05-08", "Sold"),
         ("2026-06-18", "Expired"),
     ]
-    assert [x["size"] for x in built["left_out"] if x["why"] == "unmarked"] == [2, 2, 0]
+    assert [x["size"] for x in built["left_out"] if x["why"] == "unmarked"] == [2, 2, 0, 2]
+    counts = Counter(x["why"] for x in built["left_out"])
+    assert (counts["no size"], counts["no amount"], counts["no price"]) == (3, 4, 3)
 
 
 def test_every_day_trade_marked_as_two_closes_is_counted():

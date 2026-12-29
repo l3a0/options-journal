@@ -169,9 +169,10 @@ def doubtful_fills(activities, account, *, year):
             repeated = False  # neither copy is in a trade
         elif not size:
             why.append("no size")
+            repeated = False
         elif event:
             why += ["event cash"] if cash else []
-        elif a.get("amount") in (None, ""):
+        elif a.get("amount") in (None, "") or (not cash and float(a.get("price") or 0)):
             why.append("no amount")
         elif a.get("price") in (None, ""):
             why.append("no price")

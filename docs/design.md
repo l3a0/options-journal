@@ -106,13 +106,17 @@ list beside the trades, and the page shows it under the realized totals.
 | Cash or a trade on an option that the broker did not mark as opening or closing | No |
 | An option past its expiry whose end the history does not report | No |
 | A fill or an event with no number of contracts | No |
-| An expiration, an assignment or an exercise that came with cash | The trade counts and ends at zero, without that cash |
-| A fill with no amount | Any trade it is in counts it as $0 |
-| A fill with no price | Any trade it is in shows a wrong price. Its profit comes from the cash |
+| An expiration, an assignment or an exercise that came with cash | Any trade it is in counts and ends at zero, without that cash |
+| A fill with no amount, or with an amount of 0 beside a price | Any trade it is in counts it as $0 |
+| A fill with no price | Not affected, because profit comes from the cash |
 | A fill or an event that appears more than once under one id | Each copy is matched like any other |
 
-Two gaps remain. A fill with no date, or one marked as an option trade that
-names no contract, reaches neither the trades nor the list.
+Three kinds of row reach neither the trades nor the list.
+
+1. A fill with no date.
+2. A fill marked as an option trade that names no contract.
+3. A row that moves or adjusts contracts and carries no cash. A close that
+   follows from one is listed when nothing is open for it.
 
 The list only reports. A fill on it is matched the same way as before, so the
 list cannot change a total. It follows the account and the year on screen, and

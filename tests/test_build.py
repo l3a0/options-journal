@@ -91,6 +91,14 @@ def test_the_page_carries_the_history_a_refresh_adds_to(home):
         )
 
 
+def test_a_refresh_lists_what_the_build_listed():
+    rows = sample.left_out()
+    snapshot = build.make_snapshot({"Account A": rows}, [], today=sample.TODAY, saved=sample.TODAY)
+    kept = snapshot["history"]["Account A"]["rows"]
+    again = engine.build_trades(kept, "Account A", today=sample.TODAY, year="")
+    assert again["left_out"] == snapshot["left_out"]
+
+
 def test_an_account_with_no_activity_yet_asks_for_everything(home):
     reply(home / "b.txt", ACCOUNTS[1]["id"], [])
     seed = block(run(home, *FILES), "seed-data")
