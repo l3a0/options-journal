@@ -134,8 +134,8 @@ notes and the review log. Its copy in a private S3 bucket is the one that counts
    and only then saves it back. A file that cannot make a page changes nothing.
 2. The save names the copy it started from, and S3 refuses it if another
    computer saved since. Nothing is merged, so the build is run again.
-3. The bucket keeps every version, and the role the build uses cannot delete
-   one. A bad save is undone by saving an earlier version again.
+3. The bucket keeps every version, and the role made for the build cannot
+   delete one. A bad save is undone by saving an earlier version again.
 4. A history or a notes file with fewer entries than the stored one is refused
    unless the command is told to accept it.
 
@@ -870,8 +870,10 @@ this repository carries a secret or a machine-specific path.
 | `journal.db` | Private, and never committed | The bucket, with a copy in `~/.local/share/options-journal/` | The build |
 
 SnapTrade's own credentials belong to its server and never reach this project.
-The AWS profile holds no key of its own. It borrows a role from a profile that
-already exists.
+The AWS profile holds no key of its own. It should borrow the role in
+`infra/storage.yml` from a profile that already exists. A profile that reaches
+the whole AWS account also works, at a price: nothing then stops a build, or
+another command run with it, from deleting a version or anything else there.
 
 ## Considered and rejected
 
