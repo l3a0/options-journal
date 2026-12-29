@@ -56,8 +56,10 @@ uv run options-journal history-a.json history-b.json positions.json notes.json
 | Positions | Rows of label, option ticker, units, price and average cost, as in `{ "positions": [["Account A", "DEMO  270115P00200000", -2, 6.4, 280.0]] }` |
 | Notes | A file from the page's Save notes button, or a listing of the page's database on claude.ai |
 
-It writes `build/journal.html` in the data folder. The built page holds every
-trade, so it is as private as the data. With no files it rebuilds the page from
+It writes `build/journal.html` in the data folder. The page works out the
+trades when it opens. `node tests/js/totals.js <the page>` does the same and
+prints their count and total, and needs Node 22 or later. The built page holds
+every trade, so it is as private as the data. With no files it rebuilds the page from
 what is stored. A history or a notes file that lacks something already stored, or
 holds an older copy of a note, is refused unless `--allow-fewer` says it is right.
 

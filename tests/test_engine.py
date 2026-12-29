@@ -492,6 +492,14 @@ def test_strikes_are_written_whole_and_an_event_takes_only_what_is_open():
         ("MOCK  270115P01234375", 1, 203.33),
         ("TEST  270319C00057500", 1, -75),
     ]
+    assert [(x["why"], x["date"], x["action"], x["size"], x["cash"]) for x in out["left_out"]] == [
+        ("event cash", "2026-06-18", "Assigned", 2, -5),
+        ("event cash", "2026-06-18", "Exercised", 2, -5),
+        ("unmatched", "2026-09-18", "Expired", 1, 0),
+        ("unmatched", "2026-09-18", "Bought", 1, -5),
+        ("unmatched", "2026-09-18", "Expired", 1, 0),
+        ("unmatched", "2026-09-18", "Sold", 1, 5),
+    ]
 
 
 def test_entries_on_both_sides_of_new_year():

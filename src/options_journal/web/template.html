@@ -512,7 +512,10 @@ let allOpenLots;   // raw per-ticker open lots (gives each position its age)
 let allLeftOut;    // fills in no trade, or whose own numbers are in doubt
 let allLive;       // option positions with unrealized P/L; the build's prices until a refresh
 function showBuilt(built){   // what the engine built for each account
-  allTrades=built.flatMap(b=>b.trades).map(enrich); assignIds(allTrades);
+  // Trades that closed on one day stay in the order they were opened, which decides the drawdown within it.
+  allTrades=built.flatMap(b=>b.trades).map(enrich)
+    .sort((a,b)=>a.exit_date.localeCompare(b.exit_date)||a.entry_date.localeCompare(b.entry_date));
+  assignIds(allTrades);
   allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLeftOut=built.flatMap(b=>b.leftOut);
 }
 // The day the history is from stands in for today, so an option that expired since is still open.

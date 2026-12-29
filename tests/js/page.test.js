@@ -109,15 +109,56 @@ test('a page opened weeks later still shows what was open on the day its data is
   assert.deepEqual(page.get('allLeftOut'), openPage(PAGE).get('allLeftOut'));
 });
 
-test('a position takes its underlying from the fill that opened it', () => {
-  const file = `${PAGE}.renamed.html`;
+// The built page with its data changed.
+function pageWith(change) {
+  const file = `${PAGE}.changed.html`;
+  const html = fs.readFileSync(PAGE, 'utf8');
+  const [, seed] = html.match(/id="seed-data">([\s\S]*?)<\/script>/);
+  const data = JSON.parse(seed);
+  change(data);
+  fs.writeFileSync(file, html.replace(seed, () => JSON.stringify(data)));
+  return openPage(file);
+}
+const fill = (day, symbol, op, units, amount) => ({
+  id: `${day}${symbol}${op}`, trade_date: `${day}T00:00:00Z`, type: op.split('_')[0], option_type: op, units, amount, price: 1,
+  option_symbol: { ticker: symbol, strike_price: 100, expiration_date: '2027-01-15', option_type: 'CALL', underlying_symbol: { symbol } },
+});
+
+test('a position takes its underlying from the fill that opened it, or else keeps its own', () => {
   const [first] = openPage(PAGE).seed.live;
-  const [before, after] = fs.readFileSync(PAGE, 'utf8').split('"live":[');
   assert.notEqual(first.underlying, 'TEST');
-  fs.writeFileSync(file, `${before}"live":[${after.replace(`"underlying":"${first.underlying}"`, '"underlying":"TEST"')}`);
-  const page = openPage(file);
-  assert.equal(page.seed.live[0].underlying, 'TEST');
-  assert.equal(page.get('allLive')[0].underlying, first.underlying);
+  const page = pageWith(({ live }) => {
+    live[0].underlying = 'TEST';
+    live.push({ ...first, ticker: 'opened today', underlying: 'MOCK' });
+  });
+  const shown = page.get('allLive');
+  assert.deepEqual([shown[0].underlying, shown.at(-1).underlying], [first.underlying, 'MOCK']);
+});
+
+test('what every account holds open is shown', () => {
+  const page = pageWith(({ history }) => {
+    history['Account A'].rows = [fill('2026-12-01', 'DEMO', 'BUY_TO_OPEN', 1, -100)];
+    history['Account B'].rows = [fill('2026-12-02', 'MOCK', 'SELL_TO_OPEN', -1, 90)];
+  });
+  for (const held of [page.opened.positions, page.opened.lots]) {
+    assert.deepEqual(held.map((p) => [p.account, p.underlying]), [['Account A', 'DEMO'], ['Account B', 'MOCK']]);
+  }
+});
+
+test('trades that closed on one day count in the order they were opened', () => {
+  const page = pageWith(({ history }) => {
+    history['Account A'].rows = [
+      fill('2026-11-02', 'FAKE', 'BUY_TO_OPEN', 1, -100), fill('2026-12-07', 'FAKE', 'SELL_TO_CLOSE', -1, 600),
+    ];
+    history['Account B'].rows = [
+      fill('2026-11-02', 'MOCK', 'BUY_TO_OPEN', 1, -200), fill('2026-12-04', 'MOCK', 'SELL_TO_CLOSE', -1, 100),
+      fill('2026-10-01', 'DEMO', 'BUY_TO_OPEN', 1, -600), fill('2026-12-07', 'DEMO', 'SELL_TO_CLOSE', -1, 100),
+    ];
+  });
+  // Down 100, then down 500 more, then up 500.
+  assert.deepEqual(page.opened.trades.map((t) => t.trade_pl), [-100, -500, 500]);
+  assert.match(page.kpi('kpi-dd'), /600\.00/);
+  assert.match(page.text('#stats-all'), /Max Drawdown[^A-Z]*600\.00/);
 });
 
 test('the day changes at local midnight', () => {

@@ -11,9 +11,6 @@ from options_journal import build, sample
 ACCOUNTS = sample.CONFIG["accounts"]
 READABLE = sample.fill("2026-12-01", "DEMO 2027-01-15 P 200", sample.STO, -1, 300.0)
 UNREADABLE = READABLE | {"units": "private"}
-UNDATED = READABLE | {"option_symbol": READABLE["option_symbol"] | {"expiration_date": None}}
-ENDLESS = READABLE | {"amount": float("inf")}
-KINDLESS = READABLE | {"option_symbol": READABLE["option_symbol"] | {"option_type": "P"}}
 NO_PRICE = ["Account A", sample.ticker("DEMO 2027-01-15 P 200"), 1, None, 1]
 
 
@@ -162,18 +159,6 @@ def test_a_short_gains_when_its_price_falls():
             "account 1 in the settings has an activity this cannot read$",
         ),
         (
-            lambda h: reply(h / "a.txt", ACCOUNTS[0]["id"], [READABLE, UNDATED]),
-            "account 1 in the settings has an activity this cannot read$",
-        ),
-        (
-            lambda h: reply(h / "b.txt", ACCOUNTS[1]["id"], [KINDLESS]),
-            "account 2 in the settings has an activity this cannot read$",
-        ),
-        (
-            lambda h: reply(h / "b.txt", ACCOUNTS[1]["id"], [ENDLESS]),
-            "account 2 in the settings has an activity this cannot read$",
-        ),
-        (
             lambda h: save(h / "positions.json", {"positions": [NO_PRICE]}),
             "position 1 needs numbers",
         ),
@@ -189,6 +174,45 @@ def test_bad_input_stops_the_build_and_stores_nothing(home, spoil, message):
     with pytest.raises(SystemExit, match=message):
         run(home, *FILES)
     assert not list((home / "data").glob("**/*"))
+
+
+def contract(**parts):
+    return READABLE | {"option_symbol": READABLE["option_symbol"] | parts}
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        *(READABLE | {k: bad} for k in ("units", "amount", "price") for bad in ("1", True)),
+        READABLE | {"amount": float("inf")},
+        READABLE | {"trade_date": "yesterday"},
+        READABLE | {"type": 7, "option_type": None},
+        READABLE | {"option_type": ["BUY_TO_OPEN"]},
+        contract(strike_price="200"),
+        contract(strike_price=None),
+        contract(expiration_date=None),
+        contract(expiration_date="2027-01-15T00:00:00Z"),
+        contract(expiration_date="20270115"),
+        contract(option_type="P"),
+        contract(strike_price=None) | {"type": "OPTIONEXPIRATION", "option_type": ""},
+    ],
+)
+def test_a_value_the_engine_would_misread_is_refused(row):
+    with pytest.raises(build.BuildError, match="^account 2 in the settings has an activity"):
+        build.make_snapshot({"Account A": [READABLE], "Account B": [READABLE, row]}, [], saved="x")
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        contract(strike_price=None, expiration_date=None) | {"type": "TRANSFER", "option_type": ""},
+        contract(option_type=None) | {"type": "BUY", "option_type": None},
+        READABLE | {"units": None, "amount": "", "price": None},
+    ],
+)
+def test_a_row_the_engine_only_lists_or_skips_may_lack_a_part(row):
+    kept = build.make_snapshot({"Account A": [row]}, [], saved="x")["history"]["Account A"]["rows"]
+    assert len(kept) == 1
 
 
 def test_text_in_the_data_cannot_end_its_script_block():

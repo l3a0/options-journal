@@ -165,17 +165,31 @@ def _used(row):
     return bool(row.get("option_symbol") and row.get("trade_date"))
 
 
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _day(text):
+    if date.fromisoformat(text).isoformat() != text:
+        raise ValueError
+
+
 def _slim(row):
     """The parts of an activity the page's engine reads, which are about a tenth of it.
 
-    It raises on a value the engine would take for something else, such as a word for a zero.
+    It raises on a value the engine would take for something else, such as a word for a zero. A
+    row the engine never matches, such as a transfer, needs no whole contract.
     """
-    symbol = row["option_symbol"]
-    for day in (row["trade_date"][:10], symbol["expiration_date"]):
-        date.fromisoformat(day)
-    numbers = [row.get(k) or 0 for k in ("units", "amount", "price")]
-    readable = all(math.isfinite(float(n)) for n in [*numbers, symbol["strike_price"]])
-    if not readable or symbol["option_type"] not in {"CALL", "PUT"}:
+    symbol, kind, op = row["option_symbol"], row.get("type"), row.get("option_type")
+    _day(row["trade_date"][:10])
+    readable = all(
+        row.get(k) in (None, "") or _number(row[k]) for k in ("units", "amount", "price")
+    )
+    readable = readable and all(isinstance(word, str | None) for word in (kind, op))
+    if readable and (op or (kind or "").startswith("OPTION")):
+        _day(symbol["expiration_date"])
+        readable = _number(symbol["strike_price"]) and symbol["option_type"] in {"CALL", "PUT"}
+    if not readable:
         raise ValueError
     contract = ("ticker", "strike_price", "expiration_date", "option_type")
     underlying = {"symbol": (symbol.get("underlying_symbol") or {}).get("symbol")}

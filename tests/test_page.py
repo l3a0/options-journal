@@ -54,7 +54,10 @@ def test_the_page_in_a_browser(tmp_path, zone):
 
 
 def test_the_totals_of_a_built_page_are_printed(tmp_path):
-    """The refresh skill reads these before it updates the page anyone sees."""
+    """The refresh skill reads these before it updates the page anyone sees.
+
+    The Python engine removed for issue #13 gave the sample the same count and total.
+    """
     page = tmp_path / "sample.html"
     build.main(["--sample", "--out", str(page)])
     ran = subprocess.run(
