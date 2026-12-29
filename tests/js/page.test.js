@@ -621,7 +621,7 @@ test('what the totals leave out is listed for the account and the year on screen
   assert.match(page.text('#left-out-table tbody'),
     /2026-03-20 Account A Sold 1 TEST 260417C00065000 \$80\.00 No It closes an option/);
   assert.match(page.text('#left-out-table tbody'),
-    /2026-07-17 Account A Bought 1 FAKE 260717C00095000 -\$60\.00 No The option expired/);
+    /2026-07-17 Account A Bought 1 FAKE 260717C00095000 -\$60\.00 No The option has expired/);
   page.node('#tabs').added[1].fire('click');
   assert.ok(!shown());
   page.node('#tabs').added[0].fire('click');
@@ -636,25 +636,47 @@ test('what the totals leave out is listed for the account and the year on screen
   // A refresh rebuilds the list. The ids of stored fills are in the page, so a repeat of one is seen.
   const total = page.kpi('kpi-ytd');
   await refresh(page, (reply) => {
-    if (!reply.activities || reply.account_id !== page.config.accounts[0].id) return reply;
+    if (!reply.activities) return reply;
     const last = reply.activities.filter((a) => a.option_symbol).at(-1);
+    if (reply.account_id !== page.config.accounts[0].id) {
+      return { ...reply, activities: [...reply.activities, { ...last, id: 'other', type: 'BUY', option_type: '' }] };
+    }
     return { ...reply, activities: [...reply.activities, { ...last, id: page.seed.history['Account A'].rows[0].id },
       { ...last, id: 'new', type: 'SELL', option_type: '' }] };
   });
   assert.equal(count(), 'From the broker: 3 entries are left out of the 2026 totals, and 1 entry is in doubt');
   assert.match(page.text('#left-out-table tbody'), /No The broker did not say/);
-  assert.match(page.text('#left-out-table tbody'), /Maybe twice The broker sent it more than once/);
+  assert.match(page.text('#left-out-table tbody'), /In doubt The history holds more than one copy/);
   assert.equal(page.kpi('kpi-ytd'), total);
+  page.node('#tabs').added[1].fire('click');
+  assert.equal(count(), 'From the broker: 1 entry is left out of the 2026 totals');
 });
 
 test('every reason a fill is listed has its words', () => {
   const page = openPage(PAGE);
-  const whys = ['unmatched', 'unmarked', 'expired', 'no amount', 'no price', 'repeated'];
-  page.run(`allLeftOut=${JSON.stringify(whys)}.map((why)=>({...allLeftOut[0], why})); renderAll()`);
-  assert.equal(page.rows('left-out-table'), whys.length);
-  assert.doesNotMatch(page.text('#left-out-table tbody'), /undefined/);
+  const words = {
+    unmatched: 'No It closes an option, and no opening fill is left for it to close.',
+    unmarked: 'No The broker did not say whether it opened or closed a position.',
+    expired: 'No The option has expired, and the history does not say how it ended.',
+    'no size': 'No The broker sent no number of contracts.',
+    'event cash': 'Not its cash An option ends at $0 here, and the broker sent cash with this ending.',
+    'no amount': 'In doubt The broker sent no amount, so any trade it is in counts it as $0.',
+    'no price': 'In doubt The broker sent no price, so any trade it is in shows a price that is wrong. '
+      + 'Profit comes from the cash, not the price.',
+    repeated: 'In doubt The history holds more than one copy of it under one id, '
+      + 'and each copy is matched like any other fill.',
+  };
+  assert.match(fs.readFileSync(PAGE, 'utf8'), /Cash<\/th><th>In the totals\?<\/th><th>Why it is here<\/th><\/tr>/);
+  for (const [why, said] of Object.entries(words)) {
+    page.run(`allLeftOut=[{...allLeftOut[0], why:${JSON.stringify(why)}, size:3}]; renderAll()`);
+    assert.ok(page.text('#left-out-table tbody').endsWith(said), page.text('#left-out-table tbody'));
+    assert.match(page.text('#left-out-table tbody'), /Sold 3 TEST/);
+  }
+  page.run(`allLeftOut=${JSON.stringify(Object.keys(words))}.map((why)=>({...allLeftOut[0], why})); renderAll()`);
   assert.equal(page.text('#left-out-count'),
-    'From the broker: 3 entries are left out of the 2026 totals, and 3 entries are in doubt');
+    'From the broker: 4 entries are left out of the 2026 totals, and 4 entries are in doubt');
+  page.run(`allLeftOut=[{...allLeftOut[0], date:'2019-05-01'}]; renderAll()`);
+  assert.match(page.html('#year-pick'), /Closed in 2019/);
 });
 
 test('a refresh adds a new trade and takes a corrected one, without counting any twice', async () => {

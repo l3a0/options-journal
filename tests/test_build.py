@@ -123,6 +123,13 @@ def test_a_position_takes_its_underlying_from_the_fill_that_opened_it():
     assert [p["underlying"] for p in snapshot["live"]] == ["TEST"]
 
 
+def test_what_each_account_leaves_out_is_kept():
+    close = sample.fill("2026-12-01", "DEMO 2027-01-15 P 200", sample.STC, -1, 90.0)
+    rows = {"Account A": [close], "Account B": [close]}
+    snapshot = build.make_snapshot(rows, [], today="2026-12-18", saved="x")
+    assert [x["account"] for x in snapshot["left_out"]] == ["Account A", "Account B"]
+
+
 def test_a_short_gains_when_its_price_falls():
     contract = sample.ticker("DEMO 2027-01-15 P 200")
     rows = [["Account A", contract, units, 1.0, 150.0] for units in (2, -2)]

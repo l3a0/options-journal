@@ -570,9 +570,9 @@ function assignIds(arr){
 }
 function accountTrades(){ return currentView==='ALL'? allTrades : allTrades.filter(t=>t.account===currentView); }
 function viewTrades(){ return currentYear==='ALL'? accountTrades() : accountTrades().filter(t=>t.exit_date.slice(0,4)===currentYear); }
-// Every year that has a closed trade, with this year and the settings' year, newest first.
+// Every year that has a closed trade or an entry left out, with this year and the settings' year, newest first.
 function renderYears(){
-  const years=[...new Set([...allTrades.map(t=>t.exit_date.slice(0,4)), CONFIG.year, todayStr().slice(0,4)])].sort().reverse();
+  const years=[...new Set([...allTrades.map(t=>t.exit_date.slice(0,4)), ...allLeftOut.map(x=>x.date.slice(0,4)), CONFIG.year, todayStr().slice(0,4)])].sort().reverse();
   const pick=document.getElementById('year-pick');
   pick.innerHTML=[...years.map(y=>`<option value="${esc(y)}">Closed in ${esc(y)}</option>`), '<option value="ALL">Every year</option>'].join('');
   pick.value=currentYear;
@@ -1059,10 +1059,12 @@ function computeOpenRisk(live, openLots, today){
 const LEFT_OUT={   // whether the totals hold it, and why it is listed
   unmatched:['No', 'It closes an option, and no opening fill is left for it to close.'],
   unmarked:['No', 'The broker did not say whether it opened or closed a position.'],
-  expired:['No', 'The option expired, and the broker never reported how it ended.'],
-  'no amount':['As $0', 'The broker sent no amount for it.'],
-  'no price':['Yes', 'The broker sent no price for it, so the trade shows a price of 0. Its cash is counted.'],
-  repeated:['Maybe twice', 'The broker sent it more than once under one id, and the journal does not drop a repeat.'],
+  expired:['No', 'The option has expired, and the history does not say how it ended.'],
+  'no size':['No', 'The broker sent no number of contracts.'],
+  'event cash':['Not its cash', 'An option ends at $0 here, and the broker sent cash with this ending.'],
+  'no amount':['In doubt', 'The broker sent no amount, so any trade it is in counts it as $0.'],
+  'no price':['In doubt', 'The broker sent no price, so any trade it is in shows a price that is wrong. Profit comes from the cash, not the price.'],
+  repeated:['In doubt', 'The history holds more than one copy of it under one id, and each copy is matched like any other fill.'],
 };
 // Follows the account and the year on screen, as the totals do.
 function renderLeftOut(){

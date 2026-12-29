@@ -231,6 +231,9 @@ def test_everything_left_out_or_in_doubt_is_listed():
         ("repeated", "2026-05-06", "Sold", 1, "MOCK  260618C00100000", 120.0),
         ("no amount", "2026-05-07", "Bought", 1, "MOCK  260618C00105000", 0.0),
         ("no price", "2026-05-08", "Sold", 1, "MOCK  260618C00105000", 95.0),
+        ("unmarked", "2026-05-08", "ADJUSTMENT", 1, "MOCK  260618C00105000", -7.0),
+        ("no size", "2026-05-12", "Sold", 0, "MOCK  260618C00110000", 60.0),
+        ("event cash", "2026-05-14", "Assigned", 1, "TEST  260618C00095000", -40.0),
         ("unmatched", "2026-06-18", "Expired", 1, "DEMO  260618C00110000", 0.0),
         ("expired", "2026-06-18", "Sold", 2, "TEST  260618P00090000", 210.0),
     ]
@@ -239,7 +242,20 @@ def test_everything_left_out_or_in_doubt_is_listed():
 def test_listing_a_fill_changes_no_total():
     """The repeat is counted both times and the fill with no amount as nothing, as before."""
     trades = run(sample.left_out())["trades"]
-    assert sorted(t["trade_pl"] for t in trades) == [30.0, 95.0, 150.0]
+    assert sorted(t["trade_pl"] for t in trades) == [30.0, 70.0, 95.0, 150.0]
+
+
+def test_a_repeat_is_named_by_its_day_and_a_real_price_of_zero_is_not_missing():
+    first = sample.fill("2026-05-06", "MOCK 2026-06-18 C 100", sample.STO, -1, 120.0)
+    second = first | {"trade_date": "2026-05-07T00:00:00Z"}
+    for rows in ([first, second], [second, first]):
+        assert [x[:2] for x in left_out(rows)][0] == ("repeated", "2026-05-07")
+    worthless = sample.fill("2026-05-08", "MOCK 2026-06-18 C 100", sample.BTC, 1, -0.65)
+    for amount in (-0.65, 0):
+        assert left_out([first, worthless | {"price": 0, "amount": amount}]) == []
+    symbol = {k: v for k, v in first["option_symbol"].items() if k != "ticker"}
+    nameless = first | {"option_symbol": symbol, "price": None}
+    assert [x[4] for x in left_out([nameless], today="2026-05-07")] == [""]
 
 
 def test_a_history_with_nothing_left_out_lists_nothing():

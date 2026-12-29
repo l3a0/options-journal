@@ -26,7 +26,7 @@
       if (!os || !a.trade_date) continue;
       var op = a.option_type || '', typ = a.type || '';
       var rec = {
-        date: a.trade_date.slice(0, 10), ticker: os.ticker,
+        date: a.trade_date.slice(0, 10), ticker: os.ticker || '',
         underlying: (os.underlying_symbol || {}).symbol || '',
         expiry: os.expiration_date, kind: os.option_type, strike: os.strike_price,
         units: +a.units || 0, amount: +a.amount || 0, price: +a.price || 0, reason: null
@@ -35,7 +35,7 @@
       else if (CLOSE_OPS[op]) { rec.act = 'close'; rec.closeSide = (op === 'BUY_TO_CLOSE') ? 'short' : 'long'; }
       else if (EVENTS[typ]) { rec.act = 'close'; rec.amount = 0; rec.price = 0; rec.reason = EVENTS[typ]; rec.closeSide = 'auto'; }
       else continue;
-      rows.push(rec);
+      if (rec.units) rows.push(rec);
     }
     rows.sort(function (x, y) {
       if (x.date !== y.date) return x.date < y.date ? -1 : 1;
@@ -110,29 +110,31 @@
   }
 
   function leftOutItem(account, why, date, ticker, action, size, cash) {
-    return { account: account, why: why, date: date, ticker: ticker, action: action, size: size, cash: cash };
+    return { account: account, why: why, date: date, ticker: ticker || '', action: action, size: size, cash: cash };
   }
 
-  // Fills the broker reported in a way that leaves a total wrong or in doubt. An unmarked one is in no
-  // trade. A repeat is counted each time it was reported, and a fill with no amount counts as zero.
+  // Entries the broker sent in a way that leaves a total wrong or in doubt. They are read by day, so a
+  // build and a refresh name the same copy of a repeat.
   function doubtfulFills(activities, account, year) {
     var out = [], seen = new Set();
-    activities.forEach(function (a) {
+    var day = function (a) { return (a.trade_date || '').slice(0, 10); };
+    activities.slice().sort(function (x, y) { return day(x) < day(y) ? -1 : (day(x) > day(y) ? 1 : 0); }).forEach(function (a) {
       var os = a.option_symbol, op = a.option_type || '', typ = a.type || '';
       if (!os || !a.trade_date) return;
       var marked = !!(OPEN_OPS[op] || CLOSE_OPS[op]), event = marked ? undefined : EVENTS[typ];
-      if (!marked && !event && typ !== 'BUY' && typ !== 'SELL') return;
-      var why = [];
-      if (!marked && !event) why.push('unmarked');
-      else if (marked && !+a.amount) why.push('no amount');
-      else if (marked && !+a.price) why.push('no price');
-      if (a.id && seen.has(a.id)) why.push('repeated');
+      var size = Math.abs(+a.units || 0), cash = +a.amount || 0;
+      if (!marked && !event && !cash && typ !== 'BUY' && typ !== 'SELL') return; // such as a move between two account types
+      var why = [], repeated = a.id && seen.has(a.id);
+      if (!marked && !event) { why.push('unmarked'); repeated = false; } // neither copy is in a trade
+      else if (!size) why.push('no size');
+      else if (event) { if (cash) why.push('event cash'); }
+      else if (a.amount == null || a.amount === '') why.push('no amount');
+      else if (a.price == null || a.price === '') why.push('no price');
+      if (repeated) why.push('repeated');
       seen.add(a.id);
-      var action = event || ((marked ? op : typ).indexOf('BUY') === 0 ? 'Bought' : 'Sold');
-      var date = a.trade_date.slice(0, 10);
-      if (date >= year) why.forEach(function (w) {
-        out.push(leftOutItem(account, w, date, os.ticker, action, Math.abs(+a.units || 0), +a.amount || 0));
-      });
+      var side = marked ? op : typ;
+      var action = event || (side.indexOf('BUY') === 0 ? 'Bought' : (side.indexOf('SELL') === 0 ? 'Sold' : typ));
+      if (day(a) >= year) why.forEach(function (w) { out.push(leftOutItem(account, w, day(a), os.ticker, action, size, cash)); });
     });
     return out;
   }

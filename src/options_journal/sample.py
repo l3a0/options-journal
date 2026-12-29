@@ -176,6 +176,10 @@ def left_out():
         no_amount,
         no_price,
         moved | {"type": "TRANSFER", "option_type": ""},
+        moved | {"id": "adjusted", "type": "ADJUSTMENT", "option_type": "", "amount": -7.0},
+        fill("2026-05-12", "MOCK 2026-06-18 C 110", STO, -1, 60.0) | {"units": None},
+        fill("2026-05-13", "TEST 2026-06-18 C 95", STO, -1, 70.0),
+        fill("2026-05-14", "TEST 2026-06-18 C 95", "OPTIONASSIGNMENT", 1, -40.0),
         fill("2026-06-18", "DEMO 2026-06-18 C 110", "OPTIONEXPIRATION", -1, 0),
     ]
 

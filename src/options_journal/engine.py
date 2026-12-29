@@ -45,7 +45,7 @@ def normalize(activities):
         op, event = a.get("option_type") or "", EVENTS.get(a.get("type") or "")
         row = {
             "date": a["trade_date"][:10],
-            "ticker": symbol.get("ticker"),
+            "ticker": symbol.get("ticker") or "",
             "underlying": (symbol.get("underlying_symbol") or {}).get("symbol") or "",
             "expiry": symbol.get("expiration_date"),
             "kind": symbol.get("option_type"),
@@ -61,7 +61,8 @@ def normalize(activities):
             if event is None:
                 continue
             row.update(amount=0.0, price=0.0, reason=event)
-        rows.append(row)
+        if row["units"]:
+            rows.append(row)
     rows.sort(key=lambda r: (r["date"], not r["opens"]))
     return rows
 
@@ -146,37 +147,45 @@ def match_fills(activities, account, *, today, year):
 
 
 def doubtful_fills(activities, account, *, year):
-    """Fills the broker reported in a way that leaves a total wrong or in doubt.
+    """Entries the broker sent in a way that leaves a total wrong or in doubt.
 
-    An unmarked fill is in no trade. The others are in one: a repeat is counted each time it was
-    reported, and a fill with no amount counts as zero.
+    They are read by day, so a build and a refresh name the same copy of a repeat.
     """
     out, seen = [], set()
-    for a in activities:
+    for a in sorted(activities, key=lambda a: (a.get("trade_date") or "")[:10]):
         symbol = a.get("option_symbol")
         if not symbol or not a.get("trade_date"):
             continue
         op, kind = a.get("option_type") or "", a.get("type") or ""
         marked = op in OPEN_OPS or op in CLOSE_SIDES
-        if not marked and kind not in EVENTS and kind not in {"BUY", "SELL"}:
-            continue
+        event = None if marked else EVENTS.get(kind)
+        size, cash = abs(float(a.get("units") or 0)), float(a.get("amount") or 0)
+        if not (marked or event or cash or kind in {"BUY", "SELL"}):
+            continue  # such as a move between two account types
         why = []
-        if not marked and kind not in EVENTS:
+        repeated = a.get("id") and a["id"] in seen
+        if not marked and not event:
             why.append("unmarked")
-        elif marked and not float(a.get("amount") or 0):
+            repeated = False  # neither copy is in a trade
+        elif not size:
+            why.append("no size")
+        elif event:
+            why += ["event cash"] if cash else []
+        elif a.get("amount") in (None, ""):
             why.append("no amount")
-        elif marked and not float(a.get("price") or 0):
+        elif a.get("price") in (None, ""):
             why.append("no price")
-        if a.get("id") and a["id"] in seen:
+        if repeated:
             why.append("repeated")
         seen.add(a.get("id"))
-        action = "Bought" if (op if marked else kind).startswith("BUY") else "Sold"
-        if not marked:
-            action = EVENTS.get(kind, action)
-        size, cash = abs(float(a.get("units") or 0)), float(a.get("amount") or 0)
+        side = op if marked else kind
+        action = event or (
+            "Bought" if side.startswith("BUY") else "Sold" if side.startswith("SELL") else kind
+        )
         day = a["trade_date"][:10]
         if day >= year:
-            out += [_left_out(account, w, day, symbol["ticker"], action, size, cash) for w in why]
+            ticker = symbol.get("ticker")
+            out += [_left_out(account, w, day, ticker, action, size, cash) for w in why]
     return out
 
 
@@ -185,7 +194,7 @@ def _left_out(account, why, day, ticker, action, size, cash):
         "account": account,
         "why": why,
         "date": day,
-        "ticker": ticker,
+        "ticker": ticker or "",
         "action": action,
         "size": size,
         "cash": cash,
