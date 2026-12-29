@@ -134,20 +134,21 @@ def match_fills(activities, account, *, today, year):
 def _round_trips(strays, legs, account):
     """The day trades a broker marked as closing on both sides, one leg per contract and day.
 
-    The broker does not say which side came first, which changes the label and not the profit.
-    The leg takes the side of the contract's other trade that day, or else long.
+    The broker does not say which side came first, so the leg takes the side of the contract's
+    other trade that day, or else long. A wrong guess never changes the profit, but two legs of
+    one spread that both read as long stay two trades.
     """
     out = []
     for (ticker, day), fills in _grouped(strays, "ticker date").items():
         bought, sold = ([f for f in fills if f["side"] == s] for s in ("Short", "Long"))
-        size = sum(f["size"] for f in bought)
-        if not bought or abs(size - sum(f["size"] for f in sold)) > EPS:
+        size = _add(f["size"] for f in bought)
+        if not bought or abs(size - _add(f["size"] for f in sold)) > EPS:
             continue
         others = (x["side"] for x in legs if x["ticker"] == ticker and x["exit_date"] == day)
         side = next(others, "Long")
         first, last = (bought, sold) if side == "Long" else (sold, bought)
-        open_cash, close_cash = (sum(f["cash"] for f in part) for part in (first, last))
-        entry, exit_ = (sum(f["price"] * f["size"] for f in p) / size for p in (first, last))
+        open_cash, close_cash = (_add(f["cash"] for f in part) for part in (first, last))
+        entry, exit_ = (_add(f["price"] * f["size"] for f in p) / size for p in (first, last))
         out.append(
             {
                 "account": account,
@@ -245,6 +246,15 @@ def build_trades(activities, account, *, today, year):
         "open_positions": combine_open(open_lots),
         "open_lots": open_lots,
     }
+
+
+def _add(values):
+    """Add as JavaScript does. Python's sum() corrects rounding, and a spread opened at even
+    money could then get another side, and so another note key, than the page gives it."""
+    total = 0.0
+    for value in values:
+        total += value
+    return total
 
 
 def _side(lot):

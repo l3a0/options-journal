@@ -70,18 +70,20 @@ gap in two steps.
    cost. A broker sometimes marks both halves of a day trade as closing, so
    neither half finds an open lot. When a contract's leftover buys and sells on
    one day are the same size, they count as one round trip. Which half came
-   first is a guess that changes the trade's side and not its profit. Such a
-   trade is a row of its own, so the notes on other trades keep their keys.
+   first is a guess. It never changes the profit, but when a contract has no
+   other trade that day to go by, both legs of a spread read as long and show
+   as two trades. A round trip is a row of its own, so the notes on other
+   trades keep their keys.
 2. **Pair.** Legs that belong together become one spread. Legs of one expiry
    pair by nearest strike first. What is left pairs across expiries, as a
    calendar when the strikes match and a diagonal when they do not. Pairing
    moves profit between rows and never changes the total, which a test checks.
 
-SnapTrade does not say which legs were one order. Its history and its order
-list give each fill a reference of its own and a date with no time. So pairing
-is a guess drawn from dates and strikes. Two spreads opened on one day with
-crossed strikes can pair differently from how they were traded. The total stays
-right.
+SnapTrade does not say which legs were one order. For the brokers this was
+built on, its history and its order list give each fill a reference of its own
+and a date with no time. So pairing is a guess drawn from dates and strikes.
+Two spreads opened on one day with crossed strikes can pair differently from
+how they were traded. The total stays right.
 
 The rules exist twice, in `engine.py` for the build and in `engine.js` for the
 page's Refresh button. A test builds the same made-up history with both and

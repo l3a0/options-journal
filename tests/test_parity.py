@@ -33,6 +33,28 @@ def tangled(seed):
     return rows
 
 
+def even_money():
+    """A day trade, then one marked as closes whose three uneven fills cost what the sale paid.
+
+    Then a round trip whose contract was last traded on another day, from the other side.
+    """
+    long, short, day = "FAKE 2026-09-18 C 100", "FAKE 2026-09-18 C 105", "2026-08-25"
+    return [
+        sample.fill(day, long, sample.BTO, 3, -400.0),
+        sample.fill(day, short, sample.STO, -3, 200.0),
+        sample.fill(day, long, sample.STC, -3, 450.0),
+        sample.fill(day, short, sample.BTC, 3, -230.0),
+        *(sample.fill(day, long, sample.BTC, 1, -cost) for cost in (88.34, 311.35, 52.36)),
+        sample.fill(day, short, sample.STC, -3, 452.05),
+        sample.fill(day, long, sample.STC, -3, 700.0),
+        sample.fill(day, short, sample.BTC, 3, -400.0),
+        sample.fill("2026-08-10", "FAKE 2026-09-18 P 90", sample.STO, -1, 90.0),
+        sample.fill("2026-08-11", "FAKE 2026-09-18 P 90", sample.BTC, 1, -50.0),
+        sample.fill(day, "FAKE 2026-09-18 P 90", sample.BTC, 1, -100.0),
+        sample.fill(day, "FAKE 2026-09-18 P 90", sample.STC, -1, 130.0),
+    ]
+
+
 def odd():
     """What the sample leaves out: strikes with decimals, an event with a fee or too many units."""
     fill, sto, bto = sample.fill, sample.STO, sample.BTO
@@ -49,6 +71,10 @@ def odd():
         fill("2026-09-01", "MOCK 2026-09-18 C 100", bto, 2, -200.0),
         fill("2026-09-18", "MOCK 2026-09-18 C 100", "OPTIONEXPIRATION", -3, 0),
         fill("2026-09-18", "MOCK 2026-09-18 C 100", sample.BTC, 1, -5.0),
+        fill("2026-09-01", "MOCK 2026-09-18 C 105", sto, -2, 200.0),
+        fill("2026-09-18", "MOCK 2026-09-18 C 105", "OPTIONEXPIRATION", 3, 0),
+        fill("2026-09-18", "MOCK 2026-09-18 C 105", sample.STC, -1, 5.0),
+        *even_money(),
     ]
 
 

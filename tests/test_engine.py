@@ -129,6 +129,31 @@ def test_an_expiration_is_never_half_of_a_round_trip():
         sample.fill("2026-09-18", contract, sample.BTC, 1, -5.0),
     ]
     assert [(t["size"], t["trade_pl"]) for t in run(rows)["trades"]] == [(2, -200.0)]
+    rows = [
+        sample.fill("2026-09-01", contract, sample.STO, -2, 200.0),
+        sample.fill("2026-09-18", contract, "OPTIONEXPIRATION", 3, 0),
+        sample.fill("2026-09-18", contract, sample.STC, -1, 5.0),
+    ]
+    assert [(t["size"], t["trade_pl"]) for t in run(rows)["trades"]] == [(2, 200.0)]
+    assert run([sample.fill("2026-09-18", contract, "OPTIONEXPIRATION", -1, 0)])["trades"] == []
+
+
+def test_a_round_trip_adds_every_fill_and_ignores_a_trade_on_another_day():
+    contract = "MOCK 2026-09-18 C 100"
+    rows = [
+        sample.fill("2026-08-20", contract, sample.STO, -1, 90.0),
+        sample.fill("2026-08-21", contract, sample.BTC, 1, -50.0),
+        *strays(1, 3),
+        sample.fill("2026-08-26", contract, sample.BTC, 1, -100.0),
+        sample.fill("2026-08-26", contract, sample.BTC, 1, -120.0),
+        sample.fill("2026-08-26", contract, sample.STC, -2, 260.0),
+    ]
+    trades = run(rows)["trades"]
+    assert [(t["side"], t["size"], t["entry_cash"], t["trade_pl"]) for t in trades] == [
+        ("Short", 1, 90.0, 40.0),
+        ("Long", 2, -220.0, 40.0),
+    ]
+    assert (trades[1]["entry_price"], trades[1]["exit_price"]) == pytest.approx((1.1, 1.3))
 
 
 def test_the_oldest_short_closes_first_and_total_profit_is_the_cash_that_moved():
