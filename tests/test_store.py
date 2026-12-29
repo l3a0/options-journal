@@ -148,7 +148,7 @@ def test_a_history_that_lost_rows_is_refused_unless_asked_for(home):
     reply(home / "a.txt", ACCOUNTS[0]["id"], rows[:-1])
     assert run(home) == page
     args = ["--config", str(home / "config.json"), "--data", str(home / "data")]
-    build.main([str(home / "a.txt"), *args, "--today", sample.TODAY, "--allow-fewer"])
+    build.main([str(home / "a.txt"), *args, "--allow-fewer"])
     assert run(home) != page
 
 
@@ -157,7 +157,7 @@ def test_notes_are_stored_whole_and_come_back_as_they_went_in(home):
     page = run(home, *FILES, "notes.json")
     out = home / "out.json"
     args = ["--config", str(home / "config.json"), "--data", str(home / "data")]
-    build.main([*args, "--today", sample.TODAY, "--notes-out", str(out)])
+    build.main([*args, "--notes-out", str(out)])
     assert json.loads(out.read_text()) == {**NOTES, "version": 1}
     assert "sold too early" not in page
     assert out.stat().st_mode & 0o777 == 0o600

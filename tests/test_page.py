@@ -51,3 +51,21 @@ def test_the_page_in_a_browser(tmp_path, zone):
         ["node", "--test", str(TESTS)], capture_output=True, text=True, env=env, check=False
     )
     assert ran.returncode == 0, ran.stdout[-6000:] + ran.stderr[-2000:]
+
+
+def test_the_totals_of_a_built_page_are_printed(tmp_path):
+    """The refresh skill reads these before it updates the page anyone sees."""
+    page = tmp_path / "sample.html"
+    build.main(["--sample", "--out", str(page)])
+    ran = subprocess.run(
+        ["node", str(TESTS.with_name("totals.js")), str(page)], capture_output=True, text=True
+    )
+    assert ran.stdout == (
+        "91 trades closed in 2026, -9199.10 in all, "
+        "latest trade: Account A 2026-12-10, Account B 2026-10-15\n"
+    )
+    page.write_text(page.read_text("utf-8").replace('"history":', '"lost":'), "utf-8")
+    broken = subprocess.run(
+        ["node", str(TESTS.with_name("totals.js")), str(page)], capture_output=True
+    )
+    assert broken.returncode != 0

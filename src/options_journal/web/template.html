@@ -507,12 +507,18 @@ let stopPct = loadStopPct();   // auto 1R = stopPct% of entry premium (stop-loss
 
 // ---------- state ----------
 const seed = JSON.parse(document.getElementById('seed-data').textContent);
-let allTrades = (seed.trades||[]).map(enrich);
-let allOpen = seed.open_positions || [];
-let allOpenLots = seed.open_lots || [];   // raw per-ticker open lots (gives each position its age); snapshot, replaced on refresh
-let allLeftOut = seed.left_out || [];    // fills in no trade, or whose own numbers are in doubt; replaced on refresh
-let allLive = seed.live || [];          // option positions with unrealized P/L; snapshot marks, replaced on refresh
-assignIds(allTrades);
+let allTrades, allOpen;
+let allOpenLots;   // raw per-ticker open lots (gives each position its age)
+let allLeftOut;    // fills in no trade, or whose own numbers are in doubt
+let allLive;       // option positions with unrealized P/L; the build's prices until a refresh
+function showBuilt(built){   // what the engine built for each account
+  allTrades=built.flatMap(b=>b.trades).map(enrich); assignIds(allTrades);
+  allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLeftOut=built.flatMap(b=>b.leftOut);
+}
+// The day the history is from stands in for today, so an option that expired since is still open.
+showBuilt(Object.entries(seed.history).map(([label,{rows}])=>OptionsEngine.buildTrades(rows, label, {today:seed.snapshot_asof, year:''})));
+// An index option's ticker can start with another name than its underlying's, and a position's age is found by its underlying.
+allLive=seed.live.map(p=>({...p, underlying:(allOpenLots.find(l=>l.account===p.account&&l.ticker===p.ticker)||p).underlying}));
 let currentView = 'ALL';
 let charts = {};
 let fStatus='all', fStruct='', fSym='';
@@ -1272,7 +1278,7 @@ async function refreshFromSnaptrade(){
       if(prices.old) stale.push(label);
       return {...out, live:prices.rows};
     }));
-    allTrades=built.flatMap(b=>b.trades).map(enrich); assignIds(allTrades); allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLeftOut=built.flatMap(b=>b.leftOut); allLive=built.flatMap(b=>b.live); renderAll();
+    showBuilt(built); allLive=built.flatMap(b=>b.live); renderAll();
     const doubts=[];
     if(closedContracts(allTrades)<mostClosed) doubts.push('the history is shorter than before, so trades are missing');
     if(stale.length) doubts.push('some prices are missing or old for '+stale.sort().join(', '));

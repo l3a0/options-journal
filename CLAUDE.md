@@ -183,11 +183,10 @@ A repo drifts when two surfaces describe the same thing and only one gets update
 - **The design doc is the single authority for reasoning.** Code comments point at it rather than restating it.
 - **The issue is the single authority for unbuilt scope**, per the tracker directive above.
 
-Three pairs can drift.
+Two pairs can drift.
 
-1. `src/options_journal/engine.py` and `src/options_journal/web/engine.js` hold the same rules, and `tests/test_parity.py` fails when they part.
-2. A note's key is built in `src/options_journal/web/template.html` from the trade's account label, market text, dates, side and size. Both engines write that market text. `tests/js/page.test.js` pins one whole key, because a changed key hides every note already written.
-3. README.md describes the settings file and the data folder that `src/options_journal/build.py` reads. No test compares them.
+1. A note's key is built in `src/options_journal/web/template.html` from the trade's account label, market text, dates, side and size. `src/options_journal/web/engine.js` writes that market text. `tests/js/page.test.js` pins one whole key, because a changed key hides every note already written.
+2. README.md describes the settings file and the data folder that `src/options_journal/build.py` reads. No test compares them.
 
 Before reporting a code change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that moves no line numbers and changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
 

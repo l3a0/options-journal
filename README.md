@@ -169,8 +169,7 @@ in CI only.
 
 | What | Where |
 | --- | --- |
-| Matching fills and pairing legs, in Python | [src/options_journal/engine.py](src/options_journal/engine.py) |
-| The same rules for the page's Refresh button, in JavaScript | [src/options_journal/web/engine.js](src/options_journal/web/engine.js) |
+| Matching fills and pairing legs | [src/options_journal/web/engine.js](src/options_journal/web/engine.js) |
 | The page | [src/options_journal/web/template.html](src/options_journal/web/template.html) |
 | The build command | [src/options_journal/build.py](src/options_journal/build.py) |
 | The stored file and its bucket | [src/options_journal/store.py](src/options_journal/store.py) |

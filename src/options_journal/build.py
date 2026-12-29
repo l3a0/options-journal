@@ -7,6 +7,7 @@ repository unless `--out` says otherwise.
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -15,7 +16,6 @@ from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from options_journal.engine import build_trades
 from options_journal.store import KEY, NOTES_KIND, Bucket, Store, StoreError, refresh_from
 
 WEB = Path(__file__).parent / "web"
@@ -142,41 +142,23 @@ def price_positions(rows, labels, path):
     return live
 
 
-def make_snapshot(activities, live, *, today, saved):
-    """What the page opens on, and the history its Refresh button adds new activity to.
+def make_snapshot(activities, live, *, saved):
+    """The history the page builds its trades from, and the open positions with their prices.
 
-    Trades from every year are here, because the reader picks the year on the page. `saved` is
-    the day the data is from.
+    `saved` is the day the data is from.
     """
-    accounts = []
+    history = {}
     for number, (label, rows) in enumerate(activities.items(), 1):
         try:
-            accounts.append(build_trades(rows, label, today=today, year=""))
+            history[label] = {
+                "from": refresh_from(rows),
+                "rows": [_slim(r) for r in rows if _used(r)],
+            }
         except (AttributeError, KeyError, TypeError, ValueError):
             # The original message would quote the row, and the row is private.
             message = f"account {number} in the settings has an activity this cannot read"
             raise BuildError(message) from None
-    trades = [t for a in accounts for t in a["trades"]]
-    trades.sort(key=lambda t: (t["exit_date"], t["entry_date"]))
-    lots = [lot for a in accounts for lot in a["open_lots"]]
-    # An index option's ticker can start with another name than its underlying's, and the page
-    # finds a position's age by its underlying.
-    names = {(lot["account"], lot["ticker"]): lot["underlying"] for lot in lots}
-    live = [
-        p | {"underlying": names.get((p["account"], p["ticker"]), p["underlying"])} for p in live
-    ]
-    return {
-        "trades": trades,
-        "open_positions": [p for a in accounts for p in a["open_positions"]],
-        "open_lots": lots,
-        "left_out": [x for a in accounts for x in a["left_out"]],
-        "live": live,
-        "history": {
-            label: {"from": refresh_from(rows), "rows": [_slim(r) for r in rows if _used(r)]}
-            for label, rows in activities.items()
-        },
-        "snapshot_asof": saved,
-    }
+    return {"live": live, "history": history, "snapshot_asof": saved}
 
 
 def _used(row):
@@ -184,8 +166,17 @@ def _used(row):
 
 
 def _slim(row):
-    """The parts of an activity the engines read, which are about a tenth of it."""
+    """The parts of an activity the page's engine reads, which are about a tenth of it.
+
+    It raises on a value the engine would take for something else, such as a word for a zero.
+    """
     symbol = row["option_symbol"]
+    for day in (row["trade_date"][:10], symbol["expiration_date"]):
+        date.fromisoformat(day)
+    numbers = [row.get(k) or 0 for k in ("units", "amount", "price")]
+    readable = all(math.isfinite(float(n)) for n in [*numbers, symbol["strike_price"]])
+    if not readable or symbol["option_type"] not in {"CALL", "PUT"}:
+        raise ValueError
     contract = ("ticker", "strike_price", "expiration_date", "option_type")
     underlying = {"symbol": (symbol.get("underlying_symbol") or {}).get("symbol")}
     fill = ("id", "trade_date", "type", "option_type", "units", "amount", "price")
@@ -256,7 +247,7 @@ def update(config, storage, args):
                 store.set_state("in bucket", bool(bucket))
         finally:
             store.close()
-        snapshot = make_snapshot(activities, live, today=args.today.isoformat(), saved=saved)
+        snapshot = make_snapshot(activities, live, saved=saved)
         page = render(config, snapshot)
         if bucket and args.files:
             bucket.save(work, tag)
@@ -284,16 +275,13 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--data", type=Path, default=DATA)
     parser.add_argument("--out", type=Path, help="default: DATA/build/journal.html")
-    parser.add_argument("--today", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
     try:
         if args.sample:
             from options_journal import sample
 
             config, out = sample.CONFIG, args.out or Path("build/sample.html")
-            snapshot = make_snapshot(
-                sample.activities(), sample.live(), today=sample.TODAY, saved=sample.TODAY
-            )
+            snapshot = make_snapshot(sample.activities(), sample.live(), saved=sample.TODAY)
             page = render(config, snapshot)
         else:
             config, storage = read_config(args.config)
@@ -303,8 +291,8 @@ def main(argv=None):
         sys.exit(f"options-journal: {error}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, "utf-8")
-    shown = [t["trade_pl"] for t in snapshot["trades"] if t["exit_date"][:4] == config["year"]]
-    print(f"{len(shown)} trades closed in {config['year']}, {sum(shown):,.2f} in all")
+    days = [r["trade_date"][:10] for h in snapshot["history"].values() for r in h["rows"]]
+    print(f"{len(days)} option entries, the latest from {max(days, default='no day')}")
     print(out)
 
 

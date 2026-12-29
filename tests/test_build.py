@@ -6,12 +6,14 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from options_journal import build, engine, sample
+from options_journal import build, sample
 
 ACCOUNTS = sample.CONFIG["accounts"]
-UNREADABLE = sample.fill("2026-12-01", "DEMO 2027-01-15 P 200", sample.STO, -1, 300.0) | {
-    "units": "private"
-}
+READABLE = sample.fill("2026-12-01", "DEMO 2027-01-15 P 200", sample.STO, -1, 300.0)
+UNREADABLE = READABLE | {"units": "private"}
+UNDATED = READABLE | {"option_symbol": READABLE["option_symbol"] | {"expiration_date": None}}
+ENDLESS = READABLE | {"amount": float("inf")}
+KINDLESS = READABLE | {"option_symbol": READABLE["option_symbol"] | {"option_type": "P"}}
 NO_PRICE = ["Account A", sample.ticker("DEMO 2027-01-15 P 200"), 1, None, 1]
 
 
@@ -39,7 +41,7 @@ def reply(path, account_id, rows, **more):
 
 def run(home, *files, data="data"):
     paths = ["--config", str(home / "config.json"), "--data", str(home / data)]
-    build.main([*(str(home / f) for f in files), *paths, "--today", sample.TODAY])
+    build.main([*(str(home / f) for f in files), *paths])
     return (home / data / "build" / "journal.html").read_text("utf-8")
 
 
@@ -56,15 +58,16 @@ def test_saved_replies_build_the_same_page_as_the_sample(home, tmp_path):
 
 def test_a_later_build_needs_only_what_is_new(home, capsys):
     whole = run(home, *FILES)
-    closed = [t for t in block(whole, "seed-data")["trades"] if t["exit_date"] >= "2026"]
-    total = sum(t["trade_pl"] for t in closed)
-    assert f"{len(closed)} trades closed in 2026, {total:,.2f} in all" in capsys.readouterr().out
+    rows = [row for account in sample.activities().values() for row in account]
+    rows = [row for row in rows if row.get("option_symbol")]
+    said = f"{len(rows)} option entries, the latest from {max(r['trade_date'] for r in rows)[:10]}"
+    assert said in capsys.readouterr().out
     assert run(home) == whole
     assert run(home, *FILES) == whole  # the same history again is not a second copy of it
     save(home / "positions.json", {"positions": sample.positions()[1:]})
     fewer = block(run(home, "positions.json"), "seed-data")
     assert len(fewer["live"]) == len(sample.positions()) - 1
-    assert fewer["trades"] == block(whole, "seed-data")["trades"]
+    assert fewer["history"] == block(whole, "seed-data")["history"]
 
 
 def test_the_page_is_dated_by_its_oldest_file(home):
@@ -86,17 +89,15 @@ def test_the_page_carries_the_history_a_refresh_adds_to(home):
         assert date.fromisoformat(newest) - date.fromisoformat(history[label]["from"]) == timedelta(
             7
         )
-        assert engine.build_trades(history[label]["rows"], label, today=sample.TODAY, year="") == (
-            engine.build_trades(rows, label, today=sample.TODAY, year="")
-        )
+        for kept, row in zip(history[label]["rows"], filter(build._used, rows), strict=True):
+            assert kept == {k: row.get(k) for k in kept}
 
 
-def test_a_refresh_lists_what_the_build_listed():
+def test_the_page_keeps_the_gaps_and_repeats_its_list_is_built_from():
     rows = sample.left_out()
-    snapshot = build.make_snapshot({"Account A": rows}, [], today=sample.TODAY, saved=sample.TODAY)
-    kept = snapshot["history"]["Account A"]["rows"]
-    again = engine.build_trades(kept, "Account A", today=sample.TODAY, year="")
-    assert again["left_out"] == snapshot["left_out"]
+    kept = build.make_snapshot({"Account A": rows}, [], saved="x")["history"]["Account A"]["rows"]
+    fields = ("id", "trade_date", "type", "option_type", "units", "amount", "price")
+    assert [[r[k] for k in fields] for r in kept] == [[r[k] for k in fields] for r in rows]
 
 
 def test_an_account_with_no_activity_yet_asks_for_everything(home):
@@ -120,22 +121,6 @@ def test_a_position_is_priced_as_worked_by_hand():
         "avg": 280.0,
         "pl": -720.0,
     }
-
-
-def test_a_position_takes_its_underlying_from_the_fill_that_opened_it():
-    fill = sample.fill("2026-12-01", "TEST 2027-01-15 P 200", sample.STO, -1, 300.0)
-    fill["option_symbol"]["ticker"] = sample.ticker("DEMO 2027-01-15 P 200")
-    rows = [["Account A", fill["option_symbol"]["ticker"], -1, 2.0, 300.0]]
-    live = build.price_positions(rows, {"Account A"}, "x")
-    snapshot = build.make_snapshot({"Account A": [fill]}, live, today="2026-12-18", saved="x")
-    assert [p["underlying"] for p in snapshot["live"]] == ["TEST"]
-
-
-def test_what_each_account_leaves_out_is_kept():
-    close = sample.fill("2026-12-01", "DEMO 2027-01-15 P 200", sample.STC, -1, 90.0)
-    rows = {"Account A": [close], "Account B": [close]}
-    snapshot = build.make_snapshot(rows, [], today="2026-12-18", saved="x")
-    assert [x["account"] for x in snapshot["left_out"]] == ["Account A", "Account B"]
 
 
 def test_a_short_gains_when_its_price_falls():
@@ -177,6 +162,18 @@ def test_a_short_gains_when_its_price_falls():
             "account 1 in the settings has an activity this cannot read$",
         ),
         (
+            lambda h: reply(h / "a.txt", ACCOUNTS[0]["id"], [READABLE, UNDATED]),
+            "account 1 in the settings has an activity this cannot read$",
+        ),
+        (
+            lambda h: reply(h / "b.txt", ACCOUNTS[1]["id"], [KINDLESS]),
+            "account 2 in the settings has an activity this cannot read$",
+        ),
+        (
+            lambda h: reply(h / "b.txt", ACCOUNTS[1]["id"], [ENDLESS]),
+            "account 2 in the settings has an activity this cannot read$",
+        ),
+        (
             lambda h: save(h / "positions.json", {"positions": [NO_PRICE]}),
             "position 1 needs numbers",
         ),
@@ -195,7 +192,7 @@ def test_bad_input_stops_the_build_and_stores_nothing(home, spoil, message):
 
 
 def test_text_in_the_data_cannot_end_its_script_block():
-    snapshot = {"trades": [{"market": "</script><script>alert(1)"}]}
+    snapshot = {"live": [{"underlying": "</script><script>alert(1)"}]}
     page = build.render(sample.CONFIG, snapshot)
     assert block(page, "seed-data") == snapshot
 

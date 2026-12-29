@@ -86,16 +86,22 @@ and a date with no time. So pairing is a guess drawn from dates and strikes.
 Two spreads opened on one day with crossed strikes can pair differently from
 how they were traded. The total stays right.
 
-The rules exist twice, in `engine.py` for the build and in `engine.js` for the
-page's Refresh button. A test builds the same made-up history with both and
-compares every field. The price is that each change is written twice. What it
-buys is a second opinion, since a mistake has to be made in two languages to
-pass.
+The rules exist once, in `engine.js`. The page runs them on the history it
+carries when it opens, and again when its Refresh button adds recent days. The
+build stores the history and embeds it, and builds no trade. It refuses a
+history with a value the engine would misread, such as a word where a number
+belongs.
+
+Until 2026-12-28 the build had an engine of its own in Python, and a test
+compared the two. The price of one engine is that second opinion. What catches
+a mistake now is trades worked by hand, and a rule checked on tangled made-up
+histories: closed trades, open lots and entries left out add up to all the cash
+that moved, and use every contract once.
 
 ### What a total leaves out
 
 A broker's history has gaps, so some fills reach no trade. A total that is
-missing a trade would look the same as a complete one, so the engines return a
+missing a trade would look the same as a complete one, so the engine returns a
 list beside the trades, and the page shows it under the realized totals.
 
 **Table:** What the list holds, and what the totals do with it
@@ -169,7 +175,9 @@ A whole history replaces the stored one, rather than being merged into it,
 because the broker corrects old rows and two fills on one day are matched in the
 order the reply gave them.
 
-The page carries the parts of the history that the engine reads. Its refresh
+The page carries the parts of the history that the engine reads. On opening it
+builds the trades as of the day that history is from, so an option that expired
+since still shows as open. Its refresh
 asks SnapTrade for activity from seven days before the newest it has, takes
 those days from the reply, and builds the trades again. It keeps none of that.
 A page on claude.ai may not receive a reply over 4 MB, and a whole history is
@@ -921,6 +929,7 @@ once rather than re-argued.
 | Deploying every passing commit to production with no human step, where the owner deploys by hand | *The DevOps 2.0 Toolkit*'s continuous deployment runs from a commit to production with no human intervention (DT p. 20). A project whose owner deploys by hand takes the book's continuous delivery instead, where every passing build could be deployed and a person decides when (DT p. 19) |
 | Restarting a component without limit, as Docker's `always` policy does | The book lists the policy, which restarts a container whatever its exit status (DT p. 345). A restart without limit hides the cause of a crash loop, so each component has a written cap, and only a component whose stop loses unrecoverable data or a cancel keeps restarting past it, with a page |
 | A fixed sleep to wait for something to start | The book pauses its playbook for a fixed time and says such a pause should be rarely used (DT p. 200). A fixed sleep passes or fails by timing, so every check that starts something waits on readiness with a timeout |
+| A second engine in Python, for the build | It gave a second opinion on every trade, at the price of writing each rule twice. The page can build every trade from the history it carries, so the owner chose on 2026-12-28 to keep one |
 | One engine, with the page's trades built only in Python | The page's Refresh button builds trades in the browser, where Python does not run. Dropping the button would mean a rebuild for every update |
 | Real trades as test cases, with the amounts changed | A changed copy still carries the symbols, dates and strikes. Every case in `sample.py` was written from the shape it tests instead |
 | A line on the page counting notes that match no trade | The Cowork page shows none, and the owner asked for the two to match. Such notes are mostly left behind when legs are regrouped and the new trade gets its own note, so the line would stay up with nothing to act on. The price is that a note a refresh detaches is seen only in the export |
