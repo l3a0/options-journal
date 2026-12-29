@@ -660,7 +660,7 @@ test('every reason a fill is listed has its words', () => {
     expired: 'No The option has expired, and the history does not say how it ended.',
     'no size': 'No The broker sent no number of contracts.',
     'event cash': 'Not its cash An option ends at $0 here, and the broker sent cash with this ending.',
-    'no amount': 'In doubt The broker sent no amount, or $0 beside a price, so any trade it is in counts it as $0.',
+    'no amount': 'In doubt The broker sent no amount, or $0 without a price of $0, so any trade it is in counts it as $0.',
     'no price': 'Not affected The broker sent no price. Profit comes from the cash, not the price.',
     repeated: 'In doubt The history holds more than one copy of it under one id, '
       + 'and each copy is matched like any other fill.',
@@ -671,9 +671,10 @@ test('every reason a fill is listed has its words', () => {
     assert.ok(page.text('#left-out-table tbody').endsWith(said), page.text('#left-out-table tbody'));
     assert.match(page.text('#left-out-table tbody'), /Sold 3 TEST/);
   }
-  page.run(`allLeftOut=${JSON.stringify(Object.keys(words))}.map((why)=>({...allLeftOut[0], why})); renderAll()`);
+  page.run(`allLeftOut=${JSON.stringify([...Object.keys(words), 'no price'])}.map((why)=>({...allLeftOut[0], why}));
+    allLeftOut.push({...allLeftOut.at(-1), date:'2019-05-01'}); renderAll()`);
   assert.equal(page.text('#left-out-count'),
-    'From the broker: 4 entries are left out of the 2026 totals, 3 entries are in doubt, and 1 entry has no price');
+    'From the broker: 4 entries are left out of the 2026 totals, 3 entries are in doubt, and 2 entries have no price');
   page.run(`allLeftOut=[{...allLeftOut[0], date:'2019-05-01'}]; renderAll()`);
   assert.match(page.html('#year-pick'), /Closed in 2019/);
 });

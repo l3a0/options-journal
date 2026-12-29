@@ -147,7 +147,7 @@ def match_fills(activities, account, *, today, year):
 
 
 def doubtful_fills(activities, account, *, year):
-    """Entries the broker sent in a way that leaves a total wrong or in doubt.
+    """Entries the broker sent with a part missing, or more than once.
 
     They are read by day, so a build and a refresh name the same copy of a repeat.
     """
@@ -172,7 +172,9 @@ def doubtful_fills(activities, account, *, year):
             repeated = False
         elif event:
             why += ["event cash"] if cash else []
-        elif a.get("amount") in (None, "") or (not cash and float(a.get("price") or 0)):
+        elif a.get("amount") in (None, "") or (
+            not cash and (a.get("price") in (None, "") or float(a["price"]))
+        ):
             why.append("no amount")
         elif a.get("price") in (None, ""):
             why.append("no price")

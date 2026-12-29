@@ -113,7 +113,7 @@
     return { account: account, why: why, date: date, ticker: ticker || '', action: action, size: size, cash: cash };
   }
 
-  // Entries the broker sent in a way that leaves a total wrong or in doubt. They are read by day, so a
+  // Entries the broker sent with a part missing, or more than once. They are read by day, so a
   // build and a refresh name the same copy of a repeat.
   function doubtfulFills(activities, account, year) {
     var out = [], seen = new Set();
@@ -128,7 +128,7 @@
       if (!marked && !event) { why.push('unmarked'); repeated = false; } // neither copy is in a trade
       else if (!size) { why.push('no size'); repeated = false; }
       else if (event) { if (cash) why.push('event cash'); }
-      else if (a.amount == null || a.amount === '' || (!cash && +a.price)) why.push('no amount');
+      else if (a.amount == null || a.amount === '' || (!cash && (a.price == null || a.price === '' || +a.price))) why.push('no amount');
       else if (a.price == null || a.price === '') why.push('no price');
       if (repeated) why.push('repeated');
       seen.add(a.id);

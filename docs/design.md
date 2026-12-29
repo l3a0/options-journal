@@ -107,7 +107,7 @@ list beside the trades, and the page shows it under the realized totals.
 | An option past its expiry whose end the history does not report | No |
 | A fill or an event with no number of contracts | No |
 | An expiration, an assignment or an exercise that came with cash | Any trade it is in counts and ends at zero, without that cash |
-| A fill with no amount, or with an amount of 0 beside a price | Any trade it is in counts it as $0 |
+| A fill with no amount, or with an amount of 0 unless its price is 0 too | Any trade it is in counts it as $0 |
 | A fill with no price | Not affected, because profit comes from the cash |
 | A fill or an event that appears more than once under one id | Each copy is matched like any other |
 

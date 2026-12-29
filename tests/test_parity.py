@@ -130,6 +130,8 @@ def awkward():
         {k: v for k, v in first.items() if k != "amount"} | {"id": "a1"},
         {k: v for k, v in first.items() if k != "price"} | {"id": "a2"},
         {k: v for k, v in first.items() if k not in {"amount", "price"}} | {"id": "a3"},
+        first | {"id": "a4", "amount": "", "price": 0},
+        first | {"id": "a5", "amount": 0, "price": None},
         {"id": "stock", "type": "BUY", "trade_date": "2026-05-05T00:00:00Z", "units": 10}
         | {"amount": -900.0, "price": 90.0, "option_type": None, "option_symbol": None},
     ]
@@ -223,7 +225,7 @@ def test_the_cases_reach_everything_that_can_be_left_out():
     ]
     assert [x["size"] for x in built["left_out"] if x["why"] == "unmarked"] == [2, 2, 0, 2]
     counts = Counter(x["why"] for x in built["left_out"])
-    assert (counts["no size"], counts["no amount"], counts["no price"]) == (3, 4, 3)
+    assert (counts["no size"], counts["no amount"], counts["no price"]) == (3, 6, 3)
 
 
 def test_every_day_trade_marked_as_two_closes_is_counted():
