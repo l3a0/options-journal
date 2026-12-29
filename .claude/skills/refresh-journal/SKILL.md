@@ -39,8 +39,9 @@ is in the same folder, in `artifact.txt`.
    saves to the bucket and prints the page's path. When it refuses a file that
    lost entries, find out why before adding `--allow-fewer`.
 5. **Check the page.** Run `node tests/js/totals.js` with the page's path. It
-   opens the page as a browser would and prints the trade count, the total and
-   each account's latest trade. When it fails or the numbers look wrong, stop.
+   opens the page as a browser would and prints the count and total of the
+   trades closed in the settings' year, and each account's latest trade. When it
+   fails or the numbers look wrong, stop.
 6. **Update the page.** Call `get_artifact`. If its `read` value is not `owner`,
    stop and ask, because the page holds every trade. Copy the built page into the
    scratchpad and publish it as `index.html` with `publish_files`.

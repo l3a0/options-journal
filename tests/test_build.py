@@ -197,6 +197,7 @@ def contract(**parts):
         contract(option_type="P"),
         contract(ticker=None),
         contract(ticker=7),
+        contract(ticker=""),
         contract(strike_price=None) | {"type": "OPTIONEXPIRATION", "option_type": ""},
     ],
 )
@@ -221,9 +222,9 @@ def test_a_row_the_engine_only_lists_or_skips_may_lack_a_part(row):
 def test_a_page_that_would_not_open_is_not_built():
     with pytest.raises(build.BuildError, match="not finite$"):
         build.render(sample.CONFIG, {"live": [{"strike": float("nan")}]})
-    row = [*NO_PRICE[:3], float("inf"), 1]
-    with pytest.raises(build.BuildError, match="position 1 needs numbers"):
-        build.price_positions([row], {"Account A"}, "rows")
+    for bad in (float("inf"), True):
+        with pytest.raises(build.BuildError, match="position 1 needs numbers"):
+            build.price_positions([[*NO_PRICE[:3], bad, 1]], {"Account A"}, "rows")
 
 
 def test_text_in_the_data_cannot_end_its_script_block():

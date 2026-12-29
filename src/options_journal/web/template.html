@@ -764,7 +764,7 @@ function renderEmotion(){
 
 // ---------- charts ----------
 function destroy(id){ if(charts[id]){ charts[id].destroy(); delete charts[id]; } }
-function equitySeries(ts){ const s=ts.slice().sort((a,b)=>a.exit_date<b.exit_date?-1:1); const byD={}; s.forEach(t=>byD[t.exit_date]=(byD[t.exit_date]||0)+t.trade_pl); const dates=Object.keys(byD).sort(); let c=0; return {dates, eq:dates.map(d=>{c+=byD[d];return +c.toFixed(2);})}; }
+function equitySeries(ts){ const byD={}; ts.forEach(t=>byD[t.exit_date]=(byD[t.exit_date]||0)+t.trade_pl); const dates=Object.keys(byD).sort(); let c=0; return {dates, eq:dates.map(d=>{c+=byD[d];return +c.toFixed(2);})}; }
 function renderEquity(){ const {dates,eq}=equitySeries(viewTrades()); destroy('eq');
   charts['eq']=new Chart(document.getElementById('equity-chart'),{type:'line',data:{labels:dates,datasets:[{data:eq,borderColor:'#1a1f36',backgroundColor:'rgba(26,31,54,.08)',fill:true,tension:.15,pointRadius:0,borderWidth:2}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>'Equity: '+fmt$(c.parsed.y)}}},scales:{x:{ticks:{maxRotation:0,autoSkip:true,font:{size:9}},grid:{display:false}},y:{ticks:{callback:v=>fmtT(v)},grid:{color:'#f3f4f6'}}}}}); }
 function renderDD(){ const {dates,eq}=equitySeries(viewTrades()); let pk=-1e18; const dd=eq.map(v=>{pk=Math.max(pk,v);return +(v-pk).toFixed(2);}); destroy('dd');
