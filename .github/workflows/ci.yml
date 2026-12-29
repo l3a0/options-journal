@@ -36,6 +36,12 @@ jobs:
         with:
           enable-cache: true
 
+      # The suite runs the page's own JavaScript under Node.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
       - name: Install the toolchain and dependencies
         run: uv sync --dev
 

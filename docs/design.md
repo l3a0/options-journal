@@ -1,14 +1,13 @@
-# Design — PROJECT_NAME
-
-<!-- TEMPLATE: this doc carries the reasoning. The tracker carries unbuilt
-     scope, and this doc links to an issue rather than restating it. Write the
-     premise first and leave the rest to grow as decisions get made. -->
+# Design — options-journal
 
 ## Contents
 
 - [Premise](#premise)
 - [Design for 10x, plan the rewrite before 100x, build at 1x](#design-for-10x-plan-the-rewrite-before-100x-build-at-1x)
 - [Every design weighs the whole lifecycle](#every-design-weighs-the-whole-lifecycle)
+- [How trades are built](#how-trades-are-built)
+- [How a note is kept](#how-a-note-is-kept)
+- [What keeps private data out](#what-keeps-private-data-out)
 - [Design principles](#design-principles)
 - [How work is cut and ordered](#how-work-is-cut-and-ordered)
 - [Vocabulary](#vocabulary)
@@ -17,50 +16,131 @@
 
 ## Premise
 
-<!-- TEMPLATE: the premise is the one thing this project must get right, and
-     the reason it must. Every ranking decision appeals back to it, so it is
-     worth more than a sentence.
+Two mistakes here cannot be undone, and everything else can.
 
-     marketlake's premise is capture reliability: a minute of option chain data
-     not recorded at the moment it existed is gone forever, while everything
-     computed from a captured minute can be recomputed. That asymmetry is what
-     makes its capture path the one thing that never gets deferred.
+1. **Publishing private data.** The code is public and the trades are not. A
+   push that holds a trade, a note or an account id stays public however fast
+   a later commit removes it.
+2. **Losing a note, or detaching it from its trade.** Fills can be downloaded
+   from the broker again, and every total is computed from them. A note was
+   written once and exists only in the journal.
 
-     Name the equivalent asymmetry here. If nothing in the project is
-     irreversible, say that, because it changes what the ranking rule in
-     CLAUDE.md protects. -->
-
-TODO.
+So the check on what a push publishes and the key that ties a note to its trade
+come before any feature.
 
 ## Design for 10x, plan the rewrite before 100x, build at 1x
 
-<!-- TEMPLATE: say what this project's first load is, in the load
-     parameters the design principles below ask a design to name, what 10
-     times it would be, what carries the design to 10x without a rewrite,
-     how load is measured, the alarm that says it nears the 1x limit and the
-     one that says it reached the rewrite-planning level, which 10x parts
-     are designed now and built later, and, for growth beyond 10x, the load
-     at which planning a rewrite starts, what it would replace and what must
-     carry over unchanged, such as recorded data, its formats and its
-     partition layout. CLAUDE.md carries the rule. -->
+The load is one person's option trades and one reader. The page holds every
+trade and computes every table in the browser.
 
-TODO.
+Ten times that still fits one page and one build that takes seconds, with no
+change to a format or a rule. Planning a rewrite starts when a built page
+passes 4 MB, a quarter of the 16 MB a claude.ai page may hold. The rewrite
+would replace the single page with one that asks for trades by date. The saved
+broker replies, the notes and the notes' keys would carry over unchanged.
+
+Nothing measures the page's size yet. The build is run by hand and its output
+is one file, so the size is in plain view.
 
 ## Every design weighs the whole lifecycle
 
-<!-- TEMPLATE: for each of the ten qualities CLAUDE.md lists, point at the
-     section of this doc or the code that carries it, or say that the
-     project does not have it yet. -->
+**Table:** Where each quality lives
 
-TODO.
+| Quality | Where |
+| --- | --- |
+| Scalability | [Design for 10x](#design-for-10x-plan-the-rewrite-before-100x-build-at-1x) |
+| Availability | The page opens on its built-in trades when a refresh fails |
+| Security | [What keeps private data out](#what-keeps-private-data-out) |
+| Operability | One command builds the page and names the input it could not use |
+| Monitoring | None yet. The page shows the date of its data |
+| Auditing | None yet. [#3](https://github.com/l3a0/options-journal/issues/3) keeps older versions of the history and notes |
+| Testing | [How trades are built](#how-trades-are-built), and the page's own scripts run under Node |
+| Performance | [Design for 10x](#design-for-10x-plan-the-rewrite-before-100x-build-at-1x) |
+| Usability | One page with no install, and a sample that needs no account |
+| Deployment | By hand. [#5](https://github.com/l3a0/options-journal/issues/5) publishes the page |
+
+## How trades are built
+
+A broker reports fills, and a trader thinks in trades. The engine closes that
+gap in two steps.
+
+1. **Match.** Each contract keeps a queue of open lots, and a close takes the
+   oldest lot of its side first. An expiration, an assignment or an exercise
+   closes a lot at zero, so a short keeps its premium and a long books its
+   cost. A broker sometimes marks both halves of a day trade as closing, so
+   neither half finds an open lot. When a contract's leftover buys and sells on
+   one day are the same size, they count as one round trip. Which half came
+   first is a guess. It never changes the profit, but when a contract has no
+   other trade that day to go by, both legs of a spread read as long and show
+   as two trades. A round trip is a row of its own, so the notes on other
+   trades keep their keys.
+2. **Pair.** Legs that belong together become one spread. Legs of one expiry
+   pair by nearest strike first. What is left pairs across expiries, as a
+   calendar when the strikes match and a diagonal when they do not. Pairing
+   moves profit between rows and never changes the total, which a test checks.
+
+SnapTrade does not say which legs were one order. For the brokers this was
+built on, its history and its order list give each fill a reference of its own
+and a date with no time. So pairing is a guess drawn from dates and strikes.
+Two spreads opened on one day with crossed strikes can pair differently from
+how they were traded. The total stays right.
+
+The rules exist twice, in `engine.py` for the build and in `engine.js` for the
+page's Refresh button. A test builds the same made-up history with both and
+compares every field. The price is that each change is written twice. What it
+buys is a second opinion, since a mistake has to be made in two languages to
+pass.
+
+One gap is known. The engines leave out what they cannot match, and the page
+does not say so. That covers any other close with no opening fill, a fill the
+broker did not mark as opening or closing, and an option past its expiry that
+the broker never reported as expired. The totals leave those out too.
+[#7](https://github.com/l3a0/options-journal/issues/7) makes the page
+show them.
+
+## How a note is kept
+
+A note took a person's time to write and exists nowhere else, so the page never
+risks one to save another. Until
+[#5](https://github.com/l3a0/options-journal/issues/5) moves them, notes live in
+the browser's own storage on one device.
+
+1. A save reads the stored notes again and changes one, so two open windows do
+   not undo each other. When both change the same note, the second save is
+   refused and its text stays in the editor.
+2. Stored notes that cannot be read are never written over. The page says so
+   and refuses to save.
+3. A save the browser refuses leaves the editor open with the text in it.
+4. A trade's key changes when the broker later reports another leg of it. Its
+   note then matches no trade. It stays in storage and the export includes it,
+   and the page does not mention it.
+
+## What keeps private data out
+
+**Table:** Each way private data could reach this repository, and what stops it
+
+| Way in | What stops it |
+| --- | --- |
+| Account names and ids in the code | They come from a settings file outside the repository |
+| A page built from real trades | It is written to the data folder, and no `.html` file but the template may be committed |
+| A real trade used as a test case | An option on a symbol outside the made-up list stops the push, when it is written in a common form |
+| A commit that a later commit undoes | The check before a push reads every commit it would publish, with its message, author and file names |
+| A branch name, a tag or its message | The same check reads them |
+| Text for an issue or a pull request | `python -m options_journal.leaks --text` checks it, when a person or a session runs it |
+| An error message pasted into an issue | A bad position is named by its row number, never by its contents. A message can name a file's path, which the `--text` check stops |
+
+Four gaps remain.
+
+1. The check is off in a new clone until `git config core.hooksPath .githooks`
+   runs there, and on a branch cut before the hook existed.
+2. Nothing makes anyone run the check on text sent to GitHub another way.
+3. Without the settings file the check cannot know the account names. It says so
+   and goes on. CI never has that file.
+4. No pattern can tell that a bare amount, a symbol alone or a sentence came
+   from a real trade, or knows every way to write one. A person still reads the
+   diff.
 
 ## Design principles
-
-<!-- TEMPLATE: these rules hold for any repository seeded from the template.
-     Add the project's own principles under headings of their own after
-     them, each with the check a review runs and its source. A rule that does
-     not fit the project moves to the considered-and-rejected register with
-     the reason, so the decision stays visible. -->
 
 A principle earns a place here only when a design can pass or fail it. Each
 rule below names what a review checks and the reason behind it. The rules come
@@ -660,10 +740,8 @@ decides: what is missing from the shortest path to a product someone can use
 goes first. Then ship it, use it, and let what breaks set the order after
 that.
 
-<!-- TEMPLATE: link the current slice's parent issue, and update the line when
-     the next slice starts. -->
-
-Slice 1 is TODO, on TODO issue link.
+Slice 1, the journal runs from this repository, is on
+[#1](https://github.com/l3a0/options-journal/issues/1).
 
 Steve McConnell's *Rapid Development* (Microsoft Press, 1996) supplies the
 rules for estimating, cutting and tracking the work, cited by printed page,
@@ -735,23 +813,26 @@ glossing it.
 
 | Term | Definition |
 | --- | --- |
-| TODO | TODO |
+| Fill | One execution the broker reports, for one contract |
+| Lot | What a fill opened and nothing has closed yet |
+| Leg | A closed piece of one lot, with its entry and exit |
+| Trade | One row of the journal: a spread, or a leg nothing paired with |
+| Note | What the reader wrote about a trade, stored under the trade's key |
 
 ## Configuration
 
-<!-- TEMPLATE: name every secret, where it lives, and what reads it. The repo
-     is public, so a secret in a tracked file is published. A machine-specific
-     path is not a secret but still does not belong in a tracked file, because
-     it is wrong on every other machine. -->
-
-Machine-local config lives under `~/.config/PROJECT_NAME/`. Nothing tracked in
+Machine-local config lives under `~/.config/options-journal/`. Nothing tracked in
 this repository carries a secret or a machine-specific path.
 
 **Table:** Configuration settings
 
 | Setting | Secret | Lives in | Read by |
 | --- | --- | --- | --- |
-| TODO | TODO | TODO | TODO |
+| Account ids and labels | Private, and never committed | `~/.config/options-journal/config.json` | The build and the check before a push |
+| First year to show | No | `~/.config/options-journal/config.json` | The build |
+| Saved replies and positions | Private, and never committed | `~/.local/share/options-journal/` | The build |
+
+SnapTrade's own credentials belong to its server and never reach this project.
 
 ## Considered and rejected
 
@@ -768,12 +849,11 @@ once rather than re-argued.
 | Cut | Why |
 | --- | --- |
 | A build-plan doc listing each slice's deliverables and tests | It would restate scope the tracker holds, so the two would drift. A slice's tests are its parent issue's acceptance criteria, and what each deliverable waits on is its sub-issue's "blocked by" links. The rule for cutting a slice is the one part GitHub cannot hold, and it lives in [How work is cut and ordered](#how-work-is-cut-and-ordered) |
-| A copy of the build board's skills in each repository | Four repositories held their own copies of the build board's skills, and each copy held something the others lacked, which [l3a0/claude-plugins#28](https://github.com/l3a0/claude-plugins/issues/28) inventoried. The skills moved into the `l3a0` Claude Code plugin on 2026-10-29, and a seeded repository installs the plugin rather than copying them. [#24](https://github.com/l3a0/repo-template/issues/24) had kept them per repository because a repository pins the generator to one commit while a plugin skill moves with each release. That is the price, and a second comes with it: every session runs what the plugin's `main` holds, hooks included, with no pull request in this repository to show a change. The plugin skill's `## Generator compatibility` table names the generator commits its formats were checked against. `tests/test_build_board_generator.py` reads the skill at a pinned plugin commit, so renaming a marker or a label the generator reads fails here until a matching plugin release exists. Other format changes rest on the plugin's release rule |
-| Holding a reviewed, green branch back only while a build session holds its card | l3a0/marketlake's own page held such a branch back from the owner's queue only for `working:build`. The shared page holds it back for any `working:` label, and [#47](https://github.com/l3a0/repo-template/issues/47) kept that rule when it ported marketlake's review rule. The plugin's `sync-prune-next` skill already applied the stricter hold to marketlake's queue because it fails safe. marketlake's build-only check was the fix for [l3a0/marketlake PR #713](https://github.com/l3a0/marketlake/pull/713), adding a hold the sync skill had promised, rather than a decision that a decompose loop frees a branch. The price is that a reviewed, green pull request whose card carries `working:decompose` waits under "Waiting on my review" until the loop ends. Porting marketlake's rule would need a flag in `board.json`, because a change to the page alone would move a current caller's card. |
-| A warning on a pull request whose closing link GitHub did not register | l3a0/marketlake's page drew one. Neither generator can write the entry that draws it, because each writes `linked` false only beside `partOf`, which [#47](https://github.com/l3a0/repo-template/issues/47) measured over 73 mixes of closing link and body. The `pr_items` docstring in `scripts/build_board.py` carries the reason, and the page carries no such warning. |
 | Compiling assertions out of the production build | *Code Complete*'s default for assertions (CC p. 190), though it keeps the code that checks for important errors (CC p. 209). A guard that is tested and then compiled out is absent where it matters, so a guard raises explicitly and runs in every environment. [The code holds its own rules](#the-code-holds-its-own-rules-and-every-check-runs-in-production) carries the reasoning |
 | A neutral value, the closest legal value, or logging and carrying on, as the answer to bad input where a wrong result costs more than none | *Code Complete* offers each one (CC p. 194, p. 195). Each turns bad input into a value the project acts on. A project whose wrong result is cheap may choose robustness instead, and says so here |
 | Deploying every passing commit to production with no human step, where the owner deploys by hand | *The DevOps 2.0 Toolkit*'s continuous deployment runs from a commit to production with no human intervention (DT p. 20). A project whose owner deploys by hand takes the book's continuous delivery instead, where every passing build could be deployed and a person decides when (DT p. 19) |
 | Restarting a component without limit, as Docker's `always` policy does | The book lists the policy, which restarts a container whatever its exit status (DT p. 345). A restart without limit hides the cause of a crash loop, so each component has a written cap, and only a component whose stop loses unrecoverable data or a cancel keeps restarting past it, with a page |
 | A fixed sleep to wait for something to start | The book pauses its playbook for a fixed time and says such a pause should be rarely used (DT p. 200). A fixed sleep passes or fails by timing, so every check that starts something waits on readiness with a timeout |
-| TODO | TODO |
+| One engine, with the page's trades built only in Python | The page's Refresh button builds trades in the browser, where Python does not run. Dropping the button would mean a rebuild for every update |
+| Real trades as test cases, with the amounts changed | A changed copy still carries the symbols, dates and strikes. Every case in `sample.py` was written from the shape it tests instead |
+| A line on the page counting notes that match no trade | The Cowork page shows none, and the owner asked for the two to match. Such notes are mostly left behind when legs are regrouped and the new trade gets its own note, so the line would stay up with nothing to act on. The price is that a note a refresh detaches is seen only in the export |
