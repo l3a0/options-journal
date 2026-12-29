@@ -186,6 +186,7 @@ def contract(**parts):
         *(READABLE | {k: bad} for k in ("units", "amount", "price") for bad in ("1", True)),
         READABLE | {"amount": float("inf")},
         READABLE | {"trade_date": "yesterday"},
+        READABLE | {"trade_date": "11/05/2026"},
         READABLE | {"type": 7, "option_type": None},
         READABLE | {"option_type": ["BUY_TO_OPEN"]},
         contract(strike_price="200"),
@@ -194,10 +195,12 @@ def contract(**parts):
         contract(expiration_date="2027-01-15T00:00:00Z"),
         contract(expiration_date="20270115"),
         contract(option_type="P"),
+        contract(ticker=None),
+        contract(ticker=7),
         contract(strike_price=None) | {"type": "OPTIONEXPIRATION", "option_type": ""},
     ],
 )
-def test_a_value_the_engine_would_misread_is_refused(row):
+def test_a_value_the_engine_could_misread_is_refused(row):
     with pytest.raises(build.BuildError, match="^account 2 in the settings has an activity"):
         build.make_snapshot({"Account A": [READABLE], "Account B": [READABLE, row]}, [], saved="x")
 
@@ -213,6 +216,14 @@ def test_a_value_the_engine_would_misread_is_refused(row):
 def test_a_row_the_engine_only_lists_or_skips_may_lack_a_part(row):
     kept = build.make_snapshot({"Account A": [row]}, [], saved="x")["history"]["Account A"]["rows"]
     assert len(kept) == 1
+
+
+def test_a_page_that_would_not_open_is_not_built():
+    with pytest.raises(build.BuildError, match="not finite$"):
+        build.render(sample.CONFIG, {"live": [{"strike": float("nan")}]})
+    row = [*NO_PRICE[:3], float("inf"), 1]
+    with pytest.raises(build.BuildError, match="position 1 needs numbers"):
+        build.price_positions([row], {"Account A"}, "rows")
 
 
 def test_text_in_the_data_cannot_end_its_script_block():

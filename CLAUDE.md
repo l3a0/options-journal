@@ -187,7 +187,7 @@ Three pairs can drift.
 
 1. A note's key is built in `src/options_journal/web/template.html` from the trade's account label, market text, dates, side and size. `src/options_journal/web/engine.js` writes that market text. `tests/js/page.test.js` pins one whole key, because a changed key hides every note already written.
 2. README.md describes the settings file and the data folder that `src/options_journal/build.py` reads. No test compares them.
-3. An open position's profit is worked out in `src/options_journal/build.py` for the page as it opens, and in `src/options_journal/web/template.html` after a refresh. Each has a test with its own worked figures, and no test compares the two.
+3. An open position's profit is worked out in `src/options_journal/build.py` for the page as it opens, and in `src/options_journal/web/template.html` after a refresh. `tests/js/page.test.js` refreshes the sample with the same prices and fails when the two differ.
 
 Before reporting a code change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that moves no line numbers and changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
 

@@ -122,7 +122,7 @@ def price_positions(rows, labels, path):
         match = TICKER.fullmatch(str(ticker))
         if match is None:
             raise BuildError(f"{path}: position {number} has no option ticker")
-        if not all(isinstance(value, int | float) for value in (units, price, average)):
+        if not all(_number(value) for value in (units, price, average)):
             raise BuildError(f"{path}: position {number} needs numbers for units, price and cost")
         expiry = match["expiry"]
         live.append(
@@ -177,8 +177,9 @@ def _day(text):
 def _slim(row):
     """The parts of an activity the page's engine reads, which are about a tenth of it.
 
-    It raises on a value the engine would take for something else, such as a word for a zero. A
-    row the engine never matches, such as a transfer, needs no whole contract.
+    It raises on a value the engine could take for something else, such as a word for a zero, so
+    numbers must be JSON numbers. A row marked as an option trade or typed OPTION needs a whole
+    contract, and any other, such as a transfer, does not.
     """
     symbol, kind, op = row["option_symbol"], row.get("type"), row.get("option_type")
     _day(row["trade_date"][:10])
@@ -188,7 +189,12 @@ def _slim(row):
     readable = readable and all(isinstance(word, str | None) for word in (kind, op))
     if readable and (op or (kind or "").startswith("OPTION")):
         _day(symbol["expiration_date"])
-        readable = _number(symbol["strike_price"]) and symbol["option_type"] in {"CALL", "PUT"}
+        readable = (
+            _number(symbol["strike_price"])
+            and symbol["option_type"] in {"CALL", "PUT"}
+            and isinstance(symbol["ticker"], str)
+            and symbol["ticker"]
+        )
     if not readable:
         raise ValueError
     contract = ("ticker", "strike_price", "expiration_date", "option_type")
@@ -224,8 +230,12 @@ def _unwrap(reply, path):
 
 
 def _embed(value):
+    try:
+        text = json.dumps(value, separators=(",", ":"), allow_nan=False)
+    except ValueError:  # a page holding NaN or Infinity would not open
+        raise BuildError("the data holds a number that is not finite") from None
     # A "</script>" inside a string would end the block it sits in.
-    return json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
+    return text.replace("<", "\\u003c")
 
 
 def _read(path):

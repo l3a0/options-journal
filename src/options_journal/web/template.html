@@ -599,7 +599,7 @@ function agg(ts){
   const net=gP+gL; const rs=ts.filter(t=>t.r!=null);
   const credit=ts.filter(t=>t.is_credit);
   const collected=credit.reduce((s,t)=>s+t.entry_cash,0), kept=credit.reduce((s,t)=>s+t.trade_pl,0);
-  let peak=0,eq=0,dd=0; const sorted=ts.slice().sort((a,b)=>a.exit_date<b.exit_date?-1:1);
+  let peak=0,eq=0,dd=0; const sorted=ts.slice().sort((a,b)=>a.exit_date.localeCompare(b.exit_date));
   for (const t of sorted){ eq+=t.trade_pl; peak=Math.max(peak,eq); dd=Math.max(dd,peak-eq); }
   return { n:ts.length, wins:wins.length, losses:losses.length, net, gP, gL,
     pf: gL!==0? gP/Math.abs(gL) : (gP>0?Infinity:0),
@@ -933,7 +933,7 @@ function renderRealizedKpis(){
 }
 function computeSummary(trades){
   const n=trades.length;
-  const sorted=trades.slice().sort((a,b)=> a.exit_date<b.exit_date?-1:a.exit_date>b.exit_date?1:(a.entry_date<b.entry_date?-1:1));
+  const sorted=trades.slice().sort((a,b)=> a.exit_date.localeCompare(b.exit_date)||a.entry_date.localeCompare(b.entry_date));
   const wins=trades.filter(t=>t.trade_pl>0), losses=trades.filter(t=>t.trade_pl<0);
   const grossP=wins.reduce((s,t)=>s+t.trade_pl,0), grossL=losses.reduce((s,t)=>s+t.trade_pl,0);
   const net=grossP+grossL;

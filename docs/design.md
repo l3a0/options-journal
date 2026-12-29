@@ -91,7 +91,8 @@ carries when it opens, and again when its Refresh button adds recent days. The
 build stores the history and embeds it, and builds no trade. It refuses a
 history with a value the engine would misread, such as a word where a number
 belongs. That check covers the stored history only. The recent days a refresh
-adds go straight to the engine, and the next build checks them.
+adds go straight to the engine, and a build checks them once it is given a
+history that holds them.
 
 Until 2026-12-28 the build had an engine of its own in Python, and a test
 compared the two. The price of one engine is that second opinion. What catches

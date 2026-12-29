@@ -58,9 +58,9 @@ uv run options-journal history-a.json history-b.json positions.json notes.json
 
 It writes `build/journal.html` in the data folder. The page works out the
 trades when it opens. `node tests/js/totals.js <the page>` does the same and
-prints their count and total, and needs Node 22 or later. The built page holds
-every trade, so it is as private as the data. With no files it rebuilds the page from
-what is stored. A history or a notes file that lacks something already stored, or
+prints the count and total of those closed in the settings' year. It needs
+Node 22 or later. The built page holds every trade, so it is as private as the
+data. With no files it rebuilds the page from what is stored. A history or a notes file that lacks something already stored, or
 holds an older copy of a note, is refused unless `--allow-fewer` says it is right.
 
 [The refresh skill](.claude/skills/refresh-journal/SKILL.md) has a Claude Code
