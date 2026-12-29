@@ -870,10 +870,10 @@ this repository carries a secret or a machine-specific path.
 | `journal.db` | Private, and never committed | The bucket, with a copy in `~/.local/share/options-journal/` | The build |
 
 SnapTrade's own credentials belong to its server and never reach this project.
-The AWS profile holds no key of its own. It should borrow the role in
+The AWS profile should hold no key of its own, and borrow the role in
 `infra/storage.yml` from a profile that already exists. A profile that reaches
-the whole AWS account also works, at a price: nothing then stops a build, or
-another command run with it, from deleting a version or anything else there.
+the whole AWS account also works, at a price: a wrong command run with it can
+delete a version, or anything else there.
 
 ## Considered and rejected
 
