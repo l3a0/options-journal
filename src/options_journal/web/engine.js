@@ -440,7 +440,7 @@
   function buildTrades(activities, account, opts) {
     opts = opts || {};
     var today = opts.today || new Date().toISOString().slice(0, 10);
-    var year = opts.year || (today.slice(0, 4) + ''); // YTD of current year
+    var year = opts.year == null ? today.slice(0, 4) : opts.year; // '' keeps every year
     var rl = realizedLegs(activities, account, today, year);
     // Round trips pair among themselves and come last, so no other trade's note key changes.
     return { trades: combineSpreads(rl.legTrades).concat(combineSpreads(rl.roundTrips)), openPositions: combineOpen(rl.openLots.map(function (o) { return Object.assign({}, o); })), legs: rl.legTrades, openLots: rl.openLots };

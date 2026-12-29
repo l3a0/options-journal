@@ -104,12 +104,13 @@ def test_ordinary_text_passes(text):
 def settings(folder):
     accounts = [{"id": "QX-7", "label": "My Broker"}]
     path = folder / "settings.json"
-    path.write_text(json.dumps({"accounts": accounts}), "utf-8")
+    storage = {"bucket": "my-bucket", "profile": "p"}
+    path.write_text(json.dumps({"accounts": accounts, "storage": storage}), "utf-8")
     return path
 
 
-def test_the_settings_give_the_account_names_and_ids(tmp_path):
-    assert leaks.private_words(settings(tmp_path)) == {"My Broker", "QX-7"}
+def test_the_settings_give_the_private_names(tmp_path):
+    assert leaks.private_words(settings(tmp_path)) == {"My Broker", "QX-7", "my-bucket"}
 
 
 @pytest.mark.parametrize(

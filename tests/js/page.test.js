@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { openPage } = require('./page.js');
+const { openPage, database, settle } = require('./page.js');
 
 const PAGE = process.env.JOURNAL_PAGE;
 const REPLIES = JSON.parse(fs.readFileSync(process.env.JOURNAL_REPLIES, 'utf8'));
@@ -15,10 +15,10 @@ const NOTE = { setup: 'Bear Call Spread', mistakes: ['Oversized'], grade: 'A', p
   emotion: 2, pop: 70, rolled: false, risk: 330, notes: 'x', ts: 1 };
 const withNotes = (notes) => ({ [NOTES]: JSON.stringify(notes) });
 const saved = (page) => JSON.parse(page.kept[NOTES]);
-const write = (page, id, words) => {
+const write = async (page, id, words) => {
   page.run(`openEditor(${JSON.stringify(id)})`);
   page.node('#m-notes').value = words;
-  page.node('#m-save').fire('click');
+  await page.node('#m-save').fire('click');
 };
 
 // SnapTrade's replies arrive as JSON text inside JSON text, which is how the app hands them over.
@@ -26,28 +26,38 @@ const wrap = (reply) => {
   const text = JSON.stringify(reply);
   return { content: [{ type: 'text', text }], structuredContent: { result: text }, isError: false };
 };
-function snaptrade(change = (reply) => reply) {
+// Like SnapTrade's server, it leaves out activity from before the start date it is given.
+function snaptrade(change = (reply) => reply, asked = []) {
   return {
-    async callMcpTool(name, { account_id: id }) {
-      const kind = name.replace('mcp__snaptrade__snaptrade_get_', '');
-      return wrap(change(structuredClone(REPLIES[kind][id]), kind));
+    async callTool(server, tool, input) {
+      asked.push({ server, tool, ...input });
+      const kind = tool.replace('snaptrade_get_', '');
+      const reply = structuredClone(REPLIES[kind][input.account_id]);
+      if (input.start_date) reply.activities = reply.activities.filter((a) => a.trade_date >= input.start_date);
+      return wrap(change(reply, kind));
     },
   };
 }
-const refresh = async (page, change) => {
-  page.window.cowork = snaptrade(change);
+const refresh = async (page, change, asked) => {
+  page.window.server = snaptrade(change, asked);
+  page.run('mcp=server');
   await page.run('refreshFromSnaptrade()');
 };
+const pickYear = (page, year) => {
+  page.node('#year-pick').value = year;
+  page.node('#year-pick').fire('change');
+};
+const thisYear = (page) => page.seed.trades.filter((t) => t.exit_date.startsWith('2026'));
 
 test('every table and total is filled from the snapshot', () => {
   const page = openPage(PAGE);
-  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+  assert.equal(page.rows('journal-table'), thisYear(page).length);
   assert.equal(page.rows('open-table'), page.seed.open_positions.length);
   for (const table of ['weekly-table', 'daily-table', 'top-winners', 'holdtime-table', 'premium-table',
     'capture-structure', 'structure-table']) {
     assert.ok(page.rows(table) >= 1, `${table} is empty`);
   }
-  const total = page.seed.trades.reduce((sum, t) => sum + t.trade_pl, 0);
+  const total = thisYear(page).reduce((sum, t) => sum + t.trade_pl, 0);
   assert.equal(page.kpi('kpi-ytd'), page.run(`fmt$(${total})`));
 });
 
@@ -63,7 +73,7 @@ const FIVE = [
 
 test('the figures match five trades worked by hand', () => {
   const page = openPage(PAGE);
-  page.run(`allTrades=${JSON.stringify(FIVE)}.map(enrich); assignIds(allTrades); renderAll()`);
+  page.run(`allTrades=${JSON.stringify(FIVE)}.map(enrich); assignIds(allTrades); currentYear='ALL'; renderAll()`);
   assert.equal(page.kpi('kpi-ytd'), '$100.00');
   assert.equal(page.kpi('kpi-mtd'), '-$100.00');
   assert.equal(page.kpi('kpi-wtd'), '-$50.00');
@@ -83,11 +93,12 @@ test('the figures match five trades worked by hand', () => {
 test('year to date starts again in January', () => {
   const page = openPage(PAGE, { now: '2027-01-08T14:00:00Z' });
   assert.equal(page.kpi('kpi-ytd'), '$0.00');
-  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+  assert.equal(page.rows('journal-table'), thisYear(page).length);
 });
 
 test('the calendar shows every trading day', () => {
   const page = openPage(PAGE);
+  pickYear(page, 'ALL');
   const days = new Set(page.seed.trades.map((t) => t.exit_date));
   for (const day of days) assert.ok(page.html('#calendar').includes(`title="${day}: `), day);
 });
@@ -115,7 +126,7 @@ test('text from the broker, the settings and the notes cannot become part of the
     allOpen=[{...allOpen[0], description:${JSON.stringify(bad)}, spread_type:${JSON.stringify(bad)}}];
     allLive=[{...allLive[0], underlying:${JSON.stringify(bad)}, account:${JSON.stringify(bad)}, pl:-9}];
     allOpenLots=[{...allOpenLots[0], ...allLive[0], date:'2026-11-01'}];
-    ACCOUNTS[${JSON.stringify(bad)}]='x'; ACCOUNT_COLORS[${JSON.stringify(bad)}]=${JSON.stringify(bad)}; assignIds(allTrades);
+    ACCOUNTS[${JSON.stringify(bad)}]='x'; seed.history[${JSON.stringify(bad)}]={rows:[]}; ACCOUNT_COLORS[${JSON.stringify(bad)}]=${JSON.stringify(bad)}; assignIds(allTrades);
     ann={[allTrades[0].tradeId]:{setup:${JSON.stringify(bad)},grade:${JSON.stringify(bad)},
       mistakes:[${JSON.stringify(bad)}],emotion:${JSON.stringify(bad)}}}; renderAll()`);
   const drawn = ['#journal-table tbody', '#open-table tbody', '#openrisk-table tbody', '#risk-alert',
@@ -128,12 +139,8 @@ test('text from the broker, the settings and the notes cannot become part of the
   }
   assert.match(page.html('#journal-table tbody'), /&#60;img/);
   page.run('allTrades=[]; allOpenLots=[]');
-  for (const broken of ['mcp__snaptrade__snaptrade_get_option_positions', 'mcp__snaptrade__snaptrade_get_activities']) {
-    page.window.cowork = { callMcpTool: async (name) => {
-      if (name === broken) throw new Error(bad);
-      return wrap({ activities: [], option_positions: [] });
-    } };
-    await page.run('refreshFromSnaptrade()');
+  for (const broken of ['option_positions', 'activities']) {
+    await refresh(page, (reply, kind) => { if (kind === broken) throw new Error(bad); return reply; });
     assert.match(page.html('#status'), /&#60;img/);
     assert.doesNotMatch(page.html('#status'), /<img/);
   }
@@ -149,7 +156,7 @@ test('a note stays attached to its trade', () => {
   assert.match(page.text('#emotion-table tbody'), /Tilted/);
 });
 
-test('saving a note keeps every other note, and clearing removes only its own', () => {
+test('saving a note keeps every other note, and clearing removes only its own', async () => {
   const page = openPage(PAGE, { storage: withNotes({ [KEY]: NOTE }) });
   page.run(`openEditor(${JSON.stringify(OTHER)})`);
   page.node('#m-setup').value = ' Calendar ';
@@ -161,7 +168,7 @@ test('saving a note keeps every other note, and clearing removes only its own', 
   page.all('#m-grade button').find((b) => b.dataset.g === 'B').fire('click');
   page.all('#m-plan button').find((b) => b.dataset.p === 'no').fire('click');
   page.node('#m-rolled').fire('click');
-  page.node('#m-save').fire('click');
+  await page.node('#m-save').fire('click');
   const wrote = { setup: 'Calendar', notes: 'closed early', mistakes: ['FOMO'], grade: 'B', plan: 'no',
     emotion: 7, pop: 65, risk: 120, rolled: true, ts: Date.parse('2026-12-18T14:00:00Z') };
   assert.deepEqual(saved(page), { [KEY]: NOTE, [OTHER]: wrote });
@@ -170,16 +177,16 @@ test('saving a note keeps every other note, and clearing removes only its own', 
   page.run(`openEditor(${JSON.stringify(OTHER)})`);
   assert.deepEqual(['#m-setup', '#m-notes', '#m-pop', '#m-risk'].map((id) => page.node(id).value),
     ['Calendar', 'closed early', 65, 120]);
-  page.node('#m-clear').fire('click');
+  await page.node('#m-clear').fire('click');
   assert.deepEqual(saved(page), { [KEY]: NOTE });
 });
 
-test('opening a note and saving it untouched changes nothing in it', () => {
+test('opening a note and saving it untouched changes nothing in it', async () => {
   const full = { ...NOTE, mistakes: ['Oversized', 'FOMO'], rolled: true };
   const page = openPage(PAGE, { storage: withNotes({ [KEY]: full }) });
   page.run(`openEditor(${JSON.stringify(OTHER)})`); // so that nothing is left over from a blank form
   page.run(`openEditor(${JSON.stringify(KEY)})`);
-  page.node('#m-save').fire('click');
+  await page.node('#m-save').fire('click');
   assert.deepEqual({ ...saved(page)[KEY], ts: 0 }, { ...full, emotion: 2, ts: 0 });
 });
 
@@ -193,74 +200,74 @@ test('a click outside the editor does not close it', () => {
   assert.ok(!page.node('#overlay').classList.contains('open'));
 });
 
-test('the editor opens on the stored note, not on what this window remembers', () => {
+test('the editor opens on the stored note, not on what this window remembers', async () => {
   const first = openPage(PAGE, { storage: withNotes({ [KEY]: NOTE }) });
   const newer = { ...NOTE, notes: 'from the other window' };
   first.kept[NOTES] = JSON.stringify({ [KEY]: newer });
   first.run(`openEditor(${JSON.stringify(KEY)})`);
   assert.equal(first.node('#m-notes').value, 'from the other window');
-  first.node('#m-save').fire('click');
+  await first.node('#m-save').fire('click');
   assert.equal(saved(first)[KEY].notes, 'from the other window');
 });
 
-test('a second window does not undo the first window\'s notes', () => {
+test('a second window does not undo the first window\'s notes', async () => {
   const kept = {};
   const [first, second] = [openPage(PAGE, { kept }), openPage(PAGE, { kept })];
-  write(first, KEY, 'from the first');
-  write(second, OTHER, 'from the second');
+  await write(first, KEY, 'from the first');
+  await write(second, OTHER, 'from the second');
   assert.deepEqual(Object.values(saved(second)).map((n) => n.notes), ['from the first', 'from the second']);
   first.tell('storage', { key: NOTES });
   assert.match(first.node('#prog-pct').textContent, /^2 \//);
 });
 
 for (const act of ['#m-save', '#m-clear']) {
-  test(`a note another window changed is not undone by ${act}`, () => {
+  test(`a note another window changed is not undone by ${act}`, async () => {
     const kept = {};
     const [first, second] = [openPage(PAGE, { kept }), openPage(PAGE, { kept })];
     first.run(`openEditor(${JSON.stringify(KEY)})`);
-    write(second, KEY, 'the longer one');
+    await write(second, KEY, 'the longer one');
     first.tell('storage', { key: NOTES });
     first.node('#m-notes').value = 'short';
-    first.node(act).fire('click');
+    await first.node(act).fire('click');
     assert.equal(saved(first)[KEY].notes, 'the longer one');
     assert.match(first.node('#m-error').textContent, /Another window/);
     assert.equal(first.node('#m-notes').value, 'short');
-    write(first, KEY, 'after reading it');
+    await write(first, KEY, 'after reading it');
     assert.equal(saved(first)[KEY].notes, 'after reading it');
   });
 }
 
-test('with storage switched off the page says so', () => {
+test('with storage switched off the page says so', async () => {
   const page = openPage(PAGE, { off: true });
-  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+  assert.equal(page.rows('journal-table'), thisYear(page).length);
   assert.match(page.node('#notes-alert').textContent, /notes .* cannot be read.*review log .* cannot be read/);
-  write(page, KEY, 'x');
+  await write(page, KEY, 'x');
   assert.match(page.node('#m-error').textContent, /cannot be read/);
 });
 
-test('a review the browser refuses to store says so', () => {
+test('a review the browser refuses to store says so', async () => {
   const today = JSON.stringify([{ type: 'daily', at: '2026-12-18T13:00:00Z' }]);
   for (const [type, log] of [['daily', '[]'], ['weekly', today], ['monthly', today]]) {
     const page = openPage(PAGE, { full: true, storage: { [REVIEWS]: log } });
-    page.run(`logReviewCascade('${type}')`);
+    await page.run(`logReviewCascade('${type}')`);
     assert.match(page.node('#notes-alert').textContent, /refused to store the review/, type);
     assert.equal(page.node(`#rev-${type}`).textContent, 'never');
   }
 });
 
 for (const broken of ['{"half":', '[]', 'null', '7']) {
-  test(`saved notes that cannot be read are never written over: ${broken}`, () => {
+  test(`saved notes that cannot be read are never written over: ${broken}`, async () => {
     const page = openPage(PAGE, { storage: { [NOTES]: broken } });
     assert.match(page.node('#notes-alert').textContent, /cannot be read/);
-    write(page, KEY, 'new');
+    await write(page, KEY, 'new');
     assert.equal(page.kept[NOTES], broken);
     assert.match(page.node('#m-error').textContent, /cannot be read/);
   });
 }
 
-test('a note the browser refuses to store stays in the open editor', () => {
+test('a note the browser refuses to store stays in the open editor', async () => {
   const page = openPage(PAGE, { full: true });
-  write(page, KEY, 'long thoughts');
+  await write(page, KEY, 'long thoughts');
   assert.match(page.node('#m-error').textContent, /refused/);
   assert.equal(page.node('#overlay').classList.contains('open'), true);
   assert.equal(page.node('#m-notes').value, 'long thoughts');
@@ -294,35 +301,35 @@ test('one R is half the entry premium until the slider or a trade says otherwise
   assert.equal(moved.run('riskOf({ entry_cash: 200 })'), 160);
 });
 
-test('a review is logged once a day, and a monthly one covers the shorter ones', () => {
+test('a review is logged once a day, and a monthly one covers the shorter ones', async () => {
   const page = openPage(PAGE);
   const logged = () => JSON.parse(page.kept[REVIEWS] || '[]').map((r) => r.type).sort().join();
-  page.run("ensureReviewed('daily')");
-  page.run("ensureReviewed('daily')");
+  await page.run("logReview('daily')");
+  await page.run("logReview('daily')");
   assert.equal(logged(), 'daily');
-  page.run("logReviewCascade('monthly')");
+  await page.run("logReviewCascade('monthly')");
   assert.equal(logged(), 'daily,monthly,weekly');
   assert.equal(page.node('#last-review').textContent, '2026-12-18');
 });
 
-test('a review warning goes away once a review can be stored', () => {
+test('a review warning goes away once a review can be stored', async () => {
   const page = openPage(PAGE, { full: true });
-  page.run("logReviewCascade('daily')");
+  await page.run("logReviewCascade('daily')");
   assert.notEqual(page.node('#notes-alert').textContent, '');
   page.makeRoom();
-  page.run("logReviewCascade('daily')");
+  await page.run("logReviewCascade('daily')");
   assert.equal(page.node('#notes-alert').textContent, '');
 });
 
-test('a review counts for the local day, and an unreadable log is left alone', () => {
+test('a review counts for the local day, and an unreadable log is left alone', async () => {
   const now = process.env.TZ === 'Asia/Tokyo' ? '2026-12-16T20:00:00Z' : '2026-12-18T03:00:00Z';
   const page = openPage(PAGE, { now });
-  write(page, KEY, 'late');
+  await write(page, KEY, 'late');
   assert.equal(page.node('#last-review').textContent, '2026-12-17');
   assert.equal(page.node('#review-streak').textContent, '1 day(s)');
   for (const broken of ['[{', 'null', '{}']) {
     const other = openPage(PAGE, { storage: { [REVIEWS]: broken } });
-    other.run("logReviewCascade('weekly')");
+    await other.run("logReviewCascade('weekly')");
     assert.equal(other.kept[REVIEWS], broken);
   }
 });
@@ -337,6 +344,303 @@ test('an open position is flagged once it is losing after more than seven days',
   assert.equal(flagged(-1, '2026-12-11'), false);
   assert.equal(flagged(1, '2026-12-01'), false);
   assert.equal(page.run('posPL(2, 150, -3)'), -150);
+});
+
+test('the year picked limits the tables, and the to-date figures stay on today', () => {
+  const five = openPage(PAGE);
+  five.run(`allTrades=${JSON.stringify(FIVE)}.map(enrich); assignIds(allTrades)`);
+  pickYear(five, '2025');
+  assert.deepEqual(['kpi-ytd', 'kpi-mtd', 'kpi-wtd'].map(five.kpi), ['$100.00', '-$100.00', '-$50.00']);
+  assert.equal(five.kpi('kpi-gains'), five.run("fmtT(100)+' / '+fmtT(0)"));
+  assert.match(five.kpi('kpi-win'), /^100/);
+  const page = openPage(PAGE);
+  const ytd = page.kpi('kpi-ytd');
+  const of = (year) => page.seed.trades.filter((t) => t.exit_date.startsWith(year)).length;
+  assert.ok(of('2025') > 0 && of('2026') > 0);
+  pickYear(page, '2025');
+  assert.equal(page.rows('journal-table'), of('2025'));
+  assert.equal(page.kpi('kpi-ytd'), ytd);
+  pickYear(page, 'ALL');
+  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+  assert.match(page.html('#year-pick'), /value="2026".*value="2025".*value="ALL"/);
+});
+
+const backupFile = (entries, reviews = []) => JSON.stringify(
+  { kind: 'options-trade-journal-backup', version: 1, entries, reviews });
+
+test('saved notes can be read back, and the newer of two notes is kept', async () => {
+  const page = openPage(PAGE, { storage: withNotes({ [KEY]: NOTE }) });
+  page.node('#save-notes').fire('click');
+  const file = page.window.exported;
+  assert.deepEqual(JSON.parse(file).entries, { [KEY]: NOTE });
+  const empty = openPage(PAGE);
+  await empty.run(`restoreNotes(${JSON.stringify(file)})`);
+  assert.deepEqual(saved(empty), { [KEY]: NOTE });
+  const [older, newer] = [{ notes: 'older', ts: NOTE.ts - 1 }, { notes: 'newer', ts: NOTE.ts + 1 }];
+  const at = '2026-12-01T12:00:00Z';
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [KEY]: older, [OTHER]: older }, [{ type: 'daily', at }]))})`);
+  assert.deepEqual(saved(page), { [KEY]: NOTE, [OTHER]: older });
+  assert.deepEqual(JSON.parse(page.kept[REVIEWS]), [{ type: 'daily', at }]);
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [KEY]: newer }))})`);
+  assert.equal(saved(page)[KEY].notes, 'newer');
+  for (const wrong of ['{', '[]', '{"kind":"other","entries":{}}']) {
+    await page.run(`restoreNotes(${JSON.stringify(wrong)})`);
+    assert.match(page.text('#status'), /nothing was changed/);
+  }
+  assert.equal(saved(page)[KEY].notes, 'newer');
+});
+
+// ---- on claude.ai ----
+
+const MONTH = KEY.split('|')[3].slice(0, 7);
+const online = async (docs = {}, more = {}) => {
+  const db = more.db || database(docs);
+  const files = [];
+  const parts = { db, mcp: snaptrade(), downloads: { save: async (file) => { files.push(file); } }, ...more.parts };
+  const page = openPage(PAGE, { ...more, claude: { use: async (name) => parts[name] ?? null } });
+  do await settle(); while (/Fetching|connecting/.test(page.text('#status')));
+  return { page, db, files };
+};
+
+test('on claude.ai the notes come from the database, and none are kept in the browser', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: { [KEY]: NOTE } }, 'review-log': { reviews: {}, stopPct: 80 } });
+  assert.match(page.node('#prog-pct').textContent, /^1 \//);
+  assert.equal(page.node('#notes-alert').textContent, '');
+  assert.equal(page.run('riskOf({ entry_cash: 200 })'), 160);
+  await write(page, OTHER, 'from here');
+  assert.equal(page.node('#overlay').classList.contains('open'), false);
+  const month = OTHER.split('|')[3].slice(0, 7);
+  assert.equal(db.docs[month].notes[OTHER].notes, 'from here');
+  assert.deepEqual(db.docs[MONTH].notes[KEY], NOTE);
+  assert.match(page.node('#prog-pct').textContent, /^2 \//);
+  assert.deepEqual(Object.values(db.docs['review-log'].reviews).map((r) => r.type), ['daily']);
+  assert.equal(db.docs['review-log'].stopPct, 80);
+  page.run(`openEditor(${JSON.stringify(OTHER)})`);
+  await page.node('#m-clear').fire('click');
+  assert.equal(db.docs[month].notes[OTHER], null);
+  assert.match(page.node('#prog-pct').textContent, /^1 \//);
+  assert.equal(page.kept[NOTES], undefined);
+});
+
+test('two devices do not undo each other', async () => {
+  const db = database();
+  const [{ page: first }, { page: second }] = [await online({}, { db }), await online({}, { db })];
+  first.run(`openEditor(${JSON.stringify(KEY)})`);
+  await write(second, OTHER, 'another trade');
+  await write(second, KEY, 'the longer one');
+  assert.match(first.node('#prog-pct').textContent, /^2 \//);
+  first.node('#m-notes').value = 'short';
+  await first.node('#m-save').fire('click');
+  assert.match(first.node('#m-error').textContent, /Another window/);
+  assert.equal(first.node('#m-notes').value, 'short');
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'the longer one');
+});
+
+test('two devices adding the first notes and reviews of a month keep both', async () => {
+  const { page: first, db } = await online();
+  const { page: second } = await online({}, { db });
+  const save = () => first.run(`writeNote(${JSON.stringify(KEY)}, {notes:'one', ts:1}, '')`);
+  db.busy = true; // the other device is creating the month
+  assert.match(await save(), /try again/);
+  assert.deepEqual(db.docs, {});
+  db.busy = false;
+  db.onTurn = () => { db.docs[MONTH] = { notes: { [KEY.replace('DEMO', 'FAKE')]: { notes: 'two', ts: 1 } } }; };
+  assert.equal(await save(), '');
+  assert.deepEqual(Object.values(db.docs[MONTH].notes).map((n) => n.notes).sort(), ['one', 'two']);
+  db.onTurn = () => {};
+  await first.run("logReviewCascade('monthly')");
+  await Promise.all([first.run("writeLog({reviews:[{type:'daily', at:'2026-01-01'}]})"),
+    second.run("writeLog({reviews:[{type:'daily', at:'2026-01-02'}], stopPct:80})")]);
+  assert.equal(Object.keys(db.docs['review-log'].reviews).length, 5);
+  assert.equal(first.get('loadReviews()').length, 5);
+});
+
+test('a copy kept from an earlier visit is shown, and nothing is written from it', async () => {
+  const db = Object.assign(database({ [MONTH]: { notes: { [KEY]: { ...NOTE, ts: 99 } } },
+    'review-log': { reviews: { a: { type: 'monthly', at: '2026-01-01' } } } }), { slow: true });
+  const before = structuredClone(db.docs);
+  const { page, files } = await online({}, { db });
+  const old = database({ [MONTH]: { notes: { [KEY]: NOTE } } });
+  db.watching[0].next(old.snapshot(true));
+  assert.match(page.node('#prog-pct').textContent, /^1 \//);
+  assert.match(page.node('#notes-alert').textContent, /Loading the notes/);
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  assert.equal(page.node('#m-notes').value, 'x');
+  await page.node('#m-save').fire('click');
+  assert.match(page.node('#m-error').textContent, /have not loaded/);
+  await page.run("logReview('daily')");
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [KEY]: { notes: 'old', ts: 5 } }))})`);
+  page.node('#save-notes').fire('click');
+  await settle();
+  assert.deepEqual(files, []);
+  assert.deepEqual(db.docs, before);
+});
+
+test('saving and restoring leave the other notes of the month alone', async () => {
+  const [second, third] = ['FAKE', 'TEST'].map((name) => KEY.replace('DEMO', name));
+  const words = (db) => Object.values(db.docs).flatMap((d) => Object.values(d.notes || {})).map((n) => n.notes).sort();
+  const { page, db } = await online({ [MONTH]: { notes: { [second]: { notes: 'b', ts: 1 } } } });
+  await write(page, KEY, 'a');
+  assert.deepEqual(words(db), ['a', 'b']);
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [third]: { notes: 'c', ts: 1 },
+    [KEY.replace('DEMO', 'MORE')]: { notes: 'd', ts: 1 }, [OTHER]: { notes: 'e', ts: 1 } }))})`);
+  assert.deepEqual(words(db), ['a', 'b', 'c', 'd', 'e']);
+});
+
+test('news still on its way does not cost a note or a review', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  db.quiet = true;
+  db.docs[MONTH].notes[KEY] = { notes: 'from the phone', ts: 9 };
+  await write(page, KEY, 'from here');
+  assert.match(page.node('#m-error').textContent, /Another window/);
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'from the phone');
+  await page.run("logReview('weekly')");
+  await page.run("logReview('daily')");
+  const added = [{ type: 'monthly', at: '2026-01-01' }];
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({}, added))})`);
+  assert.equal(Object.keys(db.docs['review-log'].reviews).length, 3);
+});
+
+test('a restore keeps a newer note another device saved a moment ago', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  db.docs[MONTH].notes[KEY] = { notes: 'from the phone', ts: 9 }; // not yet told to this page
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [KEY]: { notes: 'old', ts: 5 } }))})`);
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'from the phone');
+  assert.match(page.text('#status'), /0 notes restored\. 1 were already here/);
+});
+
+test('words typed while a note is being saved keep the editor open', async () => {
+  const { page, db } = await online();
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  page.node('#m-notes').value = 'first half';
+  const saving = page.node('#m-save').fire('click');
+  page.node('#m-notes').value = 'first half and the second';
+  await saving;
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'first half');
+  assert.ok(page.node('#overlay').classList.contains('open'));
+  assert.match(page.node('#m-error').textContent, /not saved yet/);
+  await page.node('#m-save').fire('click');
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'first half and the second');
+  assert.ok(!page.node('#overlay').classList.contains('open'));
+});
+
+test('a trade opened again during its save cannot put the old words back', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: { [KEY]: NOTE } } });
+  db.quiet = true;
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  page.node('#m-notes').value = 'the new words';
+  const saving = page.node('#m-save').fire('click');
+  page.node('#m-cancel').fire('click');
+  page.run(`openEditor(${JSON.stringify(KEY)})`);
+  await saving;
+  assert.equal(page.node('#m-notes').value, 'x');
+  await page.node('#m-save').fire('click');
+  assert.match(page.node('#m-error').textContent, /Another window/);
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'the new words');
+});
+
+test('an address in an error is shown without what follows its question mark', () => {
+  assert.equal(openPage(PAGE).run("why({message:'failed: /api/v1/x?userSecret=abc&b=1 (refused)'})"), 'failed: /api/v1/x (refused)');
+});
+
+test('a note claude.ai does not store stays in the open editor', async () => {
+  const { page, db } = await online();
+  db.broken = 'offline';
+  await write(page, KEY, 'long thoughts');
+  assert.match(page.node('#m-error').textContent, /did not store the note \(offline\)/);
+  assert.equal(page.node('#m-notes').value, 'long thoughts');
+  assert.equal(page.node('#overlay').classList.contains('open'), true);
+  await page.run("logReview('daily')");
+  assert.match(page.node('#notes-alert').textContent, /did not store the review log/);
+});
+
+test('until the notes arrive the page says so and saves nothing', async () => {
+  const db = Object.assign(database({ [MONTH]: { notes: { [KEY]: NOTE } } }), { slow: true });
+  const { page } = await online({}, { db });
+  assert.match(page.node('#notes-alert').textContent, /Loading the notes/);
+  await write(page, KEY, 'x');
+  assert.match(page.node('#m-error').textContent, /have not loaded/);
+  db.watching[0].next({ ...db.snapshot(true), docs: [], empty: true }); // an empty cache is not an answer
+  assert.match(page.node('#notes-alert').textContent, /Loading the notes/);
+  db.watching[0].next(db.snapshot());
+  assert.equal(page.node('#notes-alert').textContent, '');
+  await page.node('#m-save').fire('click');
+  assert.match(page.node('#m-error').textContent, /Another window/);
+  assert.deepEqual(db.docs[MONTH].notes[KEY], NOTE);
+  db.watching[0].error({ code: 'permission_denied' });
+  assert.match(page.node('#notes-alert').textContent, /stopped updating \(permission_denied\)/);
+  page.node('#save-notes').fire('click');
+  assert.match(page.text('#status'), /no file was saved/);
+  const none = await online({}, { parts: { db: null } });
+  assert.match(none.page.node('#notes-alert').textContent, /cannot be opened/);
+});
+
+test('files are saved through claude.ai, and notes are restored into the database', async () => {
+  const { page, db, files } = await online({ [MONTH]: { notes: { [KEY]: NOTE } } });
+  page.node('#save-notes').fire('click');
+  page.node('#export-btn').fire('click');
+  await settle();
+  assert.deepEqual(files.map((f) => f.filename), ['options-journal-notes-2026-12-18.json', 'options-trade-journal.csv']);
+  const cleared = { [KEY]: NOTE, [OTHER]: { notes: 'restored', ts: 5 } };
+  await page.run(`restoreNotes(${JSON.stringify(backupFile(cleared))})`);
+  assert.match(page.text('#status'), /1 notes restored\. 1 were already here/);
+  assert.equal(db.docs[OTHER.split('|')[3].slice(0, 7)].notes[OTHER].notes, 'restored');
+  assert.deepEqual(db.docs[MONTH].notes[KEY], NOTE);
+});
+
+test('on claude.ai the page refreshes when it opens, asking only for recent days', async () => {
+  const asked = [];
+  const { page } = await online({}, { parts: { mcp: snaptrade(undefined, asked) } });
+  assert.match(page.html('#status'), /class="ok".*Refreshed/);
+  assert.equal(page.node('#refresh-btn').disabled, false);
+  const histories = asked.filter((a) => a.tool === 'snaptrade_get_activities');
+  assert.equal(histories.length, page.config.accounts.length);
+  for (const { server, account_id: id, start_date: start } of histories) {
+    assert.equal(server, 'host:snaptrade');
+    const days = REPLIES.activities[id].activities.map((a) => a.trade_date.slice(0, 10)).sort();
+    assert.equal(Date.parse(days.at(-1)) - Date.parse(start), 7 * 86400000);
+  }
+});
+
+test('without SnapTrade the page shows the snapshot and says why', async () => {
+  const off = () => { throw Object.assign(new Error('no server'), { code: 'server_not_connected' }); };
+  for (const mcp of [null, snaptrade(off)]) {
+    const { page } = await online({}, { parts: { mcp } });
+    assert.match(page.text('#status'), /^Snapshot .*works only in the Claude desktop app/);
+    assert.equal(page.rows('journal-table'), thisYear(page).length);
+  }
+});
+
+test('a refresh adds a new trade and takes a corrected one, without counting any twice', async () => {
+  const page = openPage(PAGE);
+  const [{ id }] = page.config.accounts;
+  const { from } = page.seed.history['Account A'];
+  const recent = REPLIES.activities[id].activities.filter((a) => a.trade_date >= from && a.option_symbol);
+  assert.ok(recent.length > 0);
+  const before = page.get('allTrades').length;
+  const fill = (day, op, units, amount) => ({ ...structuredClone(recent[0]), trade_date: `${day}T00:00:00Z`,
+    type: op.split('_')[0], option_type: op, units, amount,
+    option_symbol: { ...recent[0].option_symbol, ticker: 'MOCK  270115C00050000', strike_price: 50, option_type: 'CALL',
+      expiration_date: '2027-01-15', underlying_symbol: { symbol: 'MOCK' } } });
+  let done = false;
+  await refresh(page, (reply) => {
+    if (!reply.activities || done) return reply;
+    done = true;
+    return { ...reply, activities: [...reply.activities, fill('2026-12-17', 'BUY_TO_OPEN', 1, -100), fill('2026-12-18', 'SELL_TO_CLOSE', -1, 160)] };
+  });
+  const after = page.get('allTrades');
+  assert.equal(after.length, before + 1);
+  assert.equal(after.find((t) => t.underlying === 'MOCK' && t.exit_date === '2026-12-18').trade_pl, 60);
+});
+
+test('a call that may work if repeated is repeated once', async () => {
+  let calls = 0;
+  const busy = { ...snaptrade(), async callTool() { calls += 1; throw Object.assign(new Error('busy'), { retryable: true, retryAfterMs: 1 }); } };
+  const page = openPage(PAGE);
+  page.window.server = busy;
+  page.run('mcp=server');
+  await page.run("ask('activities',{}).catch(()=>{})");
+  assert.equal(calls, 2);
 });
 
 test('outside the desktop app the page says it cannot refresh', () => {
@@ -454,10 +758,10 @@ test("the page gives each account's latest trade, before and after a refresh", a
 
 test('a history that lost trades is not called complete', async () => {
   const page = openPage(PAGE);
-  await refresh(page, (reply) => (reply.activities ? { ...reply, activities: reply.activities.slice(0, 90) } : reply));
+  await refresh(page, (reply) => (reply.activities ? { ...reply, activities: reply.activities.slice(0, 1) } : reply));
   assert.match(page.text('#status'), /the history is shorter than before/);
   await refresh(page, (reply) => { // asking again does not make it whole
-    if (reply.activities) return { ...reply, activities: reply.activities.slice(0, 90) };
+    if (reply.activities) return { ...reply, activities: reply.activities.slice(0, 1) };
     return { ...reply, option_positions: reply.option_positions.slice(0, 1) };
   });
   assert.match(page.text('#status'), /the history is shorter than before.*, and some prices are missing or old for Account A/);
@@ -477,6 +781,6 @@ test('a failed or empty history says so and keeps the trades on screen', async (
     const page = openPage(PAGE);
     await refresh(page, change);
     assert.match(page.text('#status'), /Refresh failed.*(offline|empty history)/);
-    assert.equal(page.rows('journal-table'), page.seed.trades.length);
+    assert.equal(page.rows('journal-table'), thisYear(page).length);
   }
 });

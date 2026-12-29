@@ -96,9 +96,10 @@ def check_file(path, content, private_words=()):
 
 
 def private_words(config):
-    """The real account names and ids, from the settings file that stays off GitHub."""
-    accounts = json.loads(config.read_text("utf-8"))["accounts"]
-    words = {str(a[field]) for a in accounts for field in ("id", "label")}
+    """The real account names and ids, and the bucket, from the settings that stay off GitHub."""
+    settings = json.loads(config.read_text("utf-8"))
+    words = {str(a[field]) for a in settings["accounts"] for field in ("id", "label")}
+    words |= {settings["storage"]["bucket"]} if "storage" in settings else set()
     return words - {a[field] for a in SAMPLE["accounts"] for field in ("id", "label")}
 
 

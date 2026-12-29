@@ -7,6 +7,7 @@
 - [Every design weighs the whole lifecycle](#every-design-weighs-the-whole-lifecycle)
 - [How trades are built](#how-trades-are-built)
 - [How a note is kept](#how-a-note-is-kept)
+- [How the data is stored](#how-the-data-is-stored)
 - [What keeps private data out](#what-keeps-private-data-out)
 - [Design principles](#design-principles)
 - [How work is cut and ordered](#how-work-is-cut-and-ordered)
@@ -36,8 +37,8 @@ trade and computes every table in the browser.
 Ten times that still fits one page and one build that takes seconds, with no
 change to a format or a rule. Planning a rewrite starts when a built page
 passes 4 MB, a quarter of the 16 MB a claude.ai page may hold. The rewrite
-would replace the single page with one that asks for trades by date. The saved
-broker replies, the notes and the notes' keys would carry over unchanged.
+would replace the single page with one that asks for trades by date. The stored
+history, the notes and the notes' keys would carry over unchanged.
 
 Nothing measures the page's size yet. The build is run by hand and its output
 is one file, so the size is in plain view.
@@ -53,11 +54,11 @@ is one file, so the size is in plain view.
 | Security | [What keeps private data out](#what-keeps-private-data-out) |
 | Operability | One command builds the page and names the input it could not use |
 | Monitoring | None yet. The page shows the date of its data |
-| Auditing | None yet. [#3](https://github.com/l3a0/options-journal/issues/3) keeps older versions of the history and notes |
+| Auditing | The bucket keeps every saved version of the history and notes |
 | Testing | [How trades are built](#how-trades-are-built), and the page's own scripts run under Node |
 | Performance | [Design for 10x](#design-for-10x-plan-the-rewrite-before-100x-build-at-1x) |
 | Usability | One page with no install, and a sample that needs no account |
-| Deployment | By hand. [#5](https://github.com/l3a0/options-journal/issues/5) publishes the page |
+| Deployment | By a Claude Code session, following the [refresh skill](../.claude/skills/refresh-journal/SKILL.md) |
 
 ## How trades are built
 
@@ -101,19 +102,53 @@ show them.
 ## How a note is kept
 
 A note took a person's time to write and exists nowhere else, so the page never
-risks one to save another. Until
-[#5](https://github.com/l3a0/options-journal/issues/5) moves them, notes live in
-the browser's own storage on one device.
+risks one to save another. On claude.ai the notes live in the page's own
+database, which only its owner can read. Opened as a plain file, the page keeps
+them in the browser's storage on that device.
 
-1. A save reads the stored notes again and changes one, so two open windows do
-   not undo each other. When both change the same note, the second save is
-   refused and its text stays in the editor.
-2. Stored notes that cannot be read are never written over. The page says so
-   and refuses to save.
-3. A save the browser refuses leaves the editor open with the text in it.
+1. A save reads the stored note again and changes that one alone, so two open
+   windows or devices do not undo each other. When both change the same note,
+   the second save is refused and its text stays in the editor.
+2. Notes that have not loaded, or that cannot be read, are never written over.
+   The page says so and refuses to save.
+3. A save that fails leaves the editor open with the text in it.
 4. A trade's key changes when the broker later reports another leg of it. Its
-   note then matches no trade. It stays in storage and the export includes it,
-   and the page does not mention it.
+   note then matches no trade. It stays in storage, the export and the saved
+   file include it, and the page does not mention it.
+
+The database holds one document for each month trades closed in, because a
+document may hold 256 KiB. A cleared note is stored as null, because a page can
+change a field there but not remove one. One more document holds the review log
+and the stop setting.
+
+A page on claude.ai cannot write to the bucket. Its notes are copied there when
+the [refresh skill](../.claude/skills/refresh-journal/SKILL.md) runs, so until
+then the page's database holds the only copy of a new note.
+
+## How the data is stored
+
+`journal.db` is one SQLite file with every activity, the open positions, the
+notes and the review log. Its copy in a private S3 bucket is the one that counts.
+
+1. A build downloads the newest copy, adds the new files to it, builds the page,
+   and only then saves it back. A file that cannot make a page changes nothing.
+2. The save names the copy it started from, and S3 refuses it if another
+   computer saved since. Nothing is merged, so the build is run again.
+3. The bucket keeps every version, and the role made for the build cannot
+   delete one. A bad save is undone by saving an earlier version again.
+4. A history or a notes file with fewer entries than the stored one is refused
+   unless the command is told to accept it.
+
+A whole history replaces the stored one, rather than being merged into it,
+because the broker corrects old rows and two fills on one day are matched in the
+order the reply gave them.
+
+The page carries the parts of the history that the engine reads. Its refresh
+asks SnapTrade for activity from seven days before the newest it has, takes
+those days from the reply, and builds the trades again. It keeps none of that.
+A page on claude.ai may not receive a reply over 4 MB, and a whole history is
+larger. The price of asking for less is that a correction to an older row waits
+for the next build. So does a trade that takes more than seven days to appear.
 
 ## What keeps private data out
 
@@ -829,10 +864,16 @@ this repository carries a secret or a machine-specific path.
 | Setting | Secret | Lives in | Read by |
 | --- | --- | --- | --- |
 | Account ids and labels | Private, and never committed | `~/.config/options-journal/config.json` | The build and the check before a push |
-| First year to show | No | `~/.config/options-journal/config.json` | The build |
-| Saved replies and positions | Private, and never committed | `~/.local/share/options-journal/` | The build |
+| The year the page opens on | No | `~/.config/options-journal/config.json` | The build |
+| The bucket's name | Private, and never committed | `~/.config/options-journal/config.json` | The build and the check before a push |
+| The AWS profile's name | Not private, and different on each computer | `~/.config/options-journal/config.json` | The build |
+| `journal.db` | Private, and never committed | The bucket, with a copy in `~/.local/share/options-journal/` | The build |
 
 SnapTrade's own credentials belong to its server and never reach this project.
+The AWS profile should hold no key of its own, and borrow the role in
+`infra/storage.yml` from a profile that already exists. A profile that reaches
+the whole AWS account also works, at a price: a wrong command run with it can
+delete a version, or anything else there.
 
 ## Considered and rejected
 
@@ -857,3 +898,5 @@ once rather than re-argued.
 | One engine, with the page's trades built only in Python | The page's Refresh button builds trades in the browser, where Python does not run. Dropping the button would mean a rebuild for every update |
 | Real trades as test cases, with the amounts changed | A changed copy still carries the symbols, dates and strikes. Every case in `sample.py` was written from the shape it tests instead |
 | A line on the page counting notes that match no trade | The Cowork page shows none, and the owner asked for the two to match. Such notes are mostly left behind when legs are regrouped and the new trade gets its own note, so the line would stay up with nothing to act on. The price is that a note a refresh detaches is seen only in the export |
+| Merging a partial history into the stored one | The broker corrects old rows and matching depends on their order, so a merge needs rules for both. A whole history replaces the stored one instead. The price is a download of several megabytes at each build |
+| An AWS library for Python | The build makes two calls, and the `aws` command already handles sign-in and roles |
