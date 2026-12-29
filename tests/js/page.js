@@ -88,12 +88,14 @@ function openPage(file, { storage = {}, kept = { ...storage }, claude, now = '20
   for (const code of scripts) vm.runInContext(code, window);
   const text = (selector) => (at(selector).innerHTML || at(selector).textContent)
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const get = (code) => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, window));
   return {
     window, kept, makeRoom: () => { full = false; }, text, all,
     seed: JSON.parse(data('seed-data')),
     config: JSON.parse(data('journal-config')),
     run: (code) => vm.runInContext(code, window),
-    get: (code) => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, window)),
+    get,
+    opened: { trades: get('allTrades'), lots: get('allOpenLots'), positions: get('allOpen') }, // before any refresh
     tell: (kind, event) => listeners[kind](event),
     html: (selector) => at(selector).innerHTML,
     node: at,

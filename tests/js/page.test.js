@@ -47,12 +47,12 @@ const pickYear = (page, year) => {
   page.node('#year-pick').value = year;
   page.node('#year-pick').fire('change');
 };
-const thisYear = (page) => page.seed.trades.filter((t) => t.exit_date.startsWith('2026'));
+const thisYear = (page) => page.opened.trades.filter((t) => t.exit_date.startsWith('2026'));
 
 test('every table and total is filled from the snapshot', () => {
   const page = openPage(PAGE);
   assert.equal(page.rows('journal-table'), thisYear(page).length);
-  assert.equal(page.rows('open-table'), page.seed.open_positions.length);
+  assert.equal(page.rows('open-table'), page.opened.positions.length);
   for (const table of ['weekly-table', 'daily-table', 'top-winners', 'holdtime-table', 'premium-table',
     'capture-structure', 'structure-table']) {
     assert.ok(page.rows(table) >= 1, `${table} is empty`);
@@ -99,8 +99,66 @@ test('year to date starts again in January', () => {
 test('the calendar shows every trading day', () => {
   const page = openPage(PAGE);
   pickYear(page, 'ALL');
-  const days = new Set(page.seed.trades.map((t) => t.exit_date));
+  const days = new Set(page.opened.trades.map((t) => t.exit_date));
   for (const day of days) assert.ok(page.html('#calendar').includes(`title="${day}: `), day);
+});
+
+test('a page opened weeks later still shows what was open on the day its data is from', () => {
+  const page = openPage(PAGE, { now: '2027-06-01T14:00:00Z' });
+  assert.equal(page.rows('open-table'), 4);
+  assert.deepEqual(page.get('allLeftOut'), openPage(PAGE).get('allLeftOut'));
+});
+
+// The built page with its data changed.
+function pageWith(change) {
+  const file = `${PAGE}.changed.html`;
+  const html = fs.readFileSync(PAGE, 'utf8');
+  const [, seed] = html.match(/id="seed-data">([\s\S]*?)<\/script>/);
+  const data = JSON.parse(seed);
+  change(data);
+  fs.writeFileSync(file, html.replace(seed, () => JSON.stringify(data)));
+  return openPage(file);
+}
+const fill = (day, symbol, op, units, amount) => ({
+  id: `${day}${symbol}${op}`, trade_date: `${day}T00:00:00Z`, type: op.split('_')[0], option_type: op, units, amount, price: 1,
+  option_symbol: { ticker: symbol, strike_price: 100, expiration_date: '2027-01-15', option_type: 'CALL', underlying_symbol: { symbol } },
+});
+
+test('a position takes its underlying from the fill that opened it, or else keeps its own', () => {
+  const [first] = openPage(PAGE).seed.live;
+  assert.notEqual(first.underlying, 'TEST');
+  const page = pageWith(({ live }) => {
+    live[0].underlying = 'TEST';
+    live.push({ ...first, ticker: 'opened today', underlying: 'MOCK' });
+  });
+  const shown = page.get('allLive');
+  assert.deepEqual([shown[0].underlying, shown.at(-1).underlying], [first.underlying, 'MOCK']);
+});
+
+test('what every account holds open is shown', () => {
+  const page = pageWith(({ history }) => {
+    history['Account A'].rows = [fill('2026-12-01', 'DEMO', 'BUY_TO_OPEN', 1, -100)];
+    history['Account B'].rows = [fill('2026-12-02', 'MOCK', 'SELL_TO_OPEN', -1, 90)];
+  });
+  for (const held of [page.opened.positions, page.opened.lots]) {
+    assert.deepEqual(held.map((p) => [p.account, p.underlying]), [['Account A', 'DEMO'], ['Account B', 'MOCK']]);
+  }
+});
+
+test('trades that closed on one day count in the order they were opened', () => {
+  const page = pageWith(({ history }) => {
+    history['Account A'].rows = [
+      fill('2026-11-02', 'FAKE', 'BUY_TO_OPEN', 1, -100), fill('2026-12-07', 'FAKE', 'SELL_TO_CLOSE', -1, 600),
+    ];
+    history['Account B'].rows = [
+      fill('2026-11-02', 'MOCK', 'BUY_TO_OPEN', 1, -200), fill('2026-12-04', 'MOCK', 'SELL_TO_CLOSE', -1, 100),
+      fill('2026-10-01', 'DEMO', 'BUY_TO_OPEN', 1, -600), fill('2026-12-07', 'DEMO', 'SELL_TO_CLOSE', -1, 100),
+    ];
+  });
+  // Down 100, then down 500 more, then up 500.
+  assert.deepEqual(page.opened.trades.map((t) => t.trade_pl), [-100, -500, 500]);
+  assert.match(page.kpi('kpi-dd'), /600\.00/);
+  assert.match(page.text('#stats-all'), /Max Drawdown[^A-Z]*600\.00/);
 });
 
 test('the day changes at local midnight', () => {
@@ -284,7 +342,7 @@ test('a note whose trade is gone is exported, and the page does not mention it',
   assert.equal(page.node('#notes-alert').textContent, '');
   page.node('#export-btn').fire('click');
   for (const words of ['where did it go', 'last year', '"Oversized"', '"777"', '"330"']) assert.ok(page.window.exported.includes(words));
-  assert.equal(page.window.exported.split('\n').length, 1 + page.seed.trades.length + 2);
+  assert.equal(page.window.exported.split('\n').length, 1 + page.opened.trades.length + 2);
 });
 
 test('two trades with the same details get different keys', () => {
@@ -356,13 +414,13 @@ test('the year picked limits the tables, and the to-date figures stay on today',
   assert.match(five.kpi('kpi-win'), /^100/);
   const page = openPage(PAGE);
   const ytd = page.kpi('kpi-ytd');
-  const of = (year) => page.seed.trades.filter((t) => t.exit_date.startsWith(year)).length;
+  const of = (year) => page.opened.trades.filter((t) => t.exit_date.startsWith(year)).length;
   assert.ok(of('2025') > 0 && of('2026') > 0);
   pickYear(page, '2025');
   assert.equal(page.rows('journal-table'), of('2025'));
   assert.equal(page.kpi('kpi-ytd'), ytd);
   pickYear(page, 'ALL');
-  assert.equal(page.rows('journal-table'), page.seed.trades.length);
+  assert.equal(page.rows('journal-table'), page.opened.trades.length);
   assert.match(page.html('#year-pick'), /value="2026".*value="2025".*value="ALL"/);
 });
 
@@ -808,7 +866,7 @@ test('an empty history does not clear an account that only has open positions', 
 test("the page gives each account's latest trade, before and after a refresh", async () => {
   // One account's history can lack today's fills while the other's has them.
   const page = openPage(PAGE);
-  const { trades, open_lots: lots } = page.seed;
+  const { trades, lots } = page.opened;
   const days = (label) => [
     ...trades.filter((t) => t.account === label).map((t) => t.exit_date),
     ...lots.filter((l) => l.account === label).map((l) => l.date)].sort();

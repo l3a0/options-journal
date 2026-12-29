@@ -507,12 +507,21 @@ let stopPct = loadStopPct();   // auto 1R = stopPct% of entry premium (stop-loss
 
 // ---------- state ----------
 const seed = JSON.parse(document.getElementById('seed-data').textContent);
-let allTrades = (seed.trades||[]).map(enrich);
-let allOpen = seed.open_positions || [];
-let allOpenLots = seed.open_lots || [];   // raw per-ticker open lots (gives each position its age); snapshot, replaced on refresh
-let allLeftOut = seed.left_out || [];    // fills in no trade, or whose own numbers are in doubt; replaced on refresh
-let allLive = seed.live || [];          // option positions with unrealized P/L; snapshot marks, replaced on refresh
-assignIds(allTrades);
+let allTrades, allOpen;
+let allOpenLots;   // raw per-ticker open lots (gives each position its age)
+let allLeftOut;    // fills in no trade, or whose own numbers are in doubt
+let allLive;       // option positions with unrealized P/L; the build's prices until a refresh
+function showBuilt(built){   // what the engine built for each account
+  // Trades that closed on one day stay in the order they were opened, which decides the drawdown within it.
+  allTrades=built.flatMap(b=>b.trades).map(enrich)
+    .sort((a,b)=>a.exit_date.localeCompare(b.exit_date)||a.entry_date.localeCompare(b.entry_date));
+  assignIds(allTrades);
+  allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLeftOut=built.flatMap(b=>b.leftOut);
+}
+// The day the history is from stands in for today, so an option that expired since is still open.
+showBuilt(Object.entries(seed.history).map(([label,{rows}])=>OptionsEngine.buildTrades(rows, label, {today:seed.snapshot_asof, year:''})));
+// An index option's ticker can start with another name than its underlying's, and a position's age is found by its underlying.
+allLive=seed.live.map(p=>({...p, underlying:(allOpenLots.find(l=>l.account===p.account&&l.ticker===p.ticker)||p).underlying}));
 let currentView = 'ALL';
 let charts = {};
 let fStatus='all', fStruct='', fSym='';
@@ -590,7 +599,7 @@ function agg(ts){
   const net=gP+gL; const rs=ts.filter(t=>t.r!=null);
   const credit=ts.filter(t=>t.is_credit);
   const collected=credit.reduce((s,t)=>s+t.entry_cash,0), kept=credit.reduce((s,t)=>s+t.trade_pl,0);
-  let peak=0,eq=0,dd=0; const sorted=ts.slice().sort((a,b)=>a.exit_date<b.exit_date?-1:1);
+  let peak=0,eq=0,dd=0; const sorted=ts.slice().sort((a,b)=>a.exit_date.localeCompare(b.exit_date));
   for (const t of sorted){ eq+=t.trade_pl; peak=Math.max(peak,eq); dd=Math.max(dd,peak-eq); }
   return { n:ts.length, wins:wins.length, losses:losses.length, net, gP, gL,
     pf: gL!==0? gP/Math.abs(gL) : (gP>0?Infinity:0),
@@ -755,7 +764,7 @@ function renderEmotion(){
 
 // ---------- charts ----------
 function destroy(id){ if(charts[id]){ charts[id].destroy(); delete charts[id]; } }
-function equitySeries(ts){ const s=ts.slice().sort((a,b)=>a.exit_date<b.exit_date?-1:1); const byD={}; s.forEach(t=>byD[t.exit_date]=(byD[t.exit_date]||0)+t.trade_pl); const dates=Object.keys(byD).sort(); let c=0; return {dates, eq:dates.map(d=>{c+=byD[d];return +c.toFixed(2);})}; }
+function equitySeries(ts){ const byD={}; ts.forEach(t=>byD[t.exit_date]=(byD[t.exit_date]||0)+t.trade_pl); const dates=Object.keys(byD).sort(); let c=0; return {dates, eq:dates.map(d=>{c+=byD[d];return +c.toFixed(2);})}; }
 function renderEquity(){ const {dates,eq}=equitySeries(viewTrades()); destroy('eq');
   charts['eq']=new Chart(document.getElementById('equity-chart'),{type:'line',data:{labels:dates,datasets:[{data:eq,borderColor:'#1a1f36',backgroundColor:'rgba(26,31,54,.08)',fill:true,tension:.15,pointRadius:0,borderWidth:2}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>'Equity: '+fmt$(c.parsed.y)}}},scales:{x:{ticks:{maxRotation:0,autoSkip:true,font:{size:9}},grid:{display:false}},y:{ticks:{callback:v=>fmtT(v)},grid:{color:'#f3f4f6'}}}}}); }
 function renderDD(){ const {dates,eq}=equitySeries(viewTrades()); let pk=-1e18; const dd=eq.map(v=>{pk=Math.max(pk,v);return +(v-pk).toFixed(2);}); destroy('dd');
@@ -924,7 +933,7 @@ function renderRealizedKpis(){
 }
 function computeSummary(trades){
   const n=trades.length;
-  const sorted=trades.slice().sort((a,b)=> a.exit_date<b.exit_date?-1:a.exit_date>b.exit_date?1:(a.entry_date<b.entry_date?-1:1));
+  const sorted=trades.slice().sort((a,b)=> a.exit_date.localeCompare(b.exit_date)||a.entry_date.localeCompare(b.entry_date));
   const wins=trades.filter(t=>t.trade_pl>0), losses=trades.filter(t=>t.trade_pl<0);
   const grossP=wins.reduce((s,t)=>s+t.trade_pl,0), grossL=losses.reduce((s,t)=>s+t.trade_pl,0);
   const net=grossP+grossL;
@@ -1272,7 +1281,7 @@ async function refreshFromSnaptrade(){
       if(prices.old) stale.push(label);
       return {...out, live:prices.rows};
     }));
-    allTrades=built.flatMap(b=>b.trades).map(enrich); assignIds(allTrades); allOpen=built.flatMap(b=>b.openPositions); allOpenLots=built.flatMap(b=>b.openLots); allLeftOut=built.flatMap(b=>b.leftOut); allLive=built.flatMap(b=>b.live); renderAll();
+    showBuilt(built); allLive=built.flatMap(b=>b.live); renderAll();
     const doubts=[];
     if(closedContracts(allTrades)<mostClosed) doubts.push('the history is shorter than before, so trades are missing');
     if(stale.length) doubts.push('some prices are missing or old for '+stale.sort().join(', '));

@@ -1,4 +1,4 @@
-// Runs the page's engine on the JSON given on stdin and prints what it built, for test_parity.py.
+// Runs the page's engine on the JSON given on stdin and prints what it built, for test_engine.py.
 const path = require('path');
 const engine = require(path.join(__dirname, '../../src/options_journal/web/engine.js'));
 const { activities, today, year } = JSON.parse(require('fs').readFileSync(0, 'utf8'));

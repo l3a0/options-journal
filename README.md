@@ -56,9 +56,11 @@ uv run options-journal history-a.json history-b.json positions.json notes.json
 | Positions | Rows of label, option ticker, units, price and average cost, as in `{ "positions": [["Account A", "DEMO  270115P00200000", -2, 6.4, 280.0]] }` |
 | Notes | A file from the page's Save notes button, or a listing of the page's database on claude.ai |
 
-It writes `build/journal.html` in the data folder. The built page holds every
-trade, so it is as private as the data. With no files it rebuilds the page from
-what is stored. A history or a notes file that lacks something already stored, or
+It writes `build/journal.html` in the data folder. The page works out the
+trades when it opens. `node tests/js/totals.js <the page>` does the same and
+prints the count and total of those closed in the settings' year. It needs
+Node 22 or later. The built page holds every trade, so it is as private as the
+data. With no files it rebuilds the page from what is stored. A history or a notes file that lacks something already stored, or
 holds an older copy of a note, is refused unless `--allow-fewer` says it is right.
 
 [The refresh skill](.claude/skills/refresh-journal/SKILL.md) has a Claude Code
@@ -169,8 +171,7 @@ in CI only.
 
 | What | Where |
 | --- | --- |
-| Matching fills and pairing legs, in Python | [src/options_journal/engine.py](src/options_journal/engine.py) |
-| The same rules for the page's Refresh button, in JavaScript | [src/options_journal/web/engine.js](src/options_journal/web/engine.js) |
+| Matching fills and pairing legs | [src/options_journal/web/engine.js](src/options_journal/web/engine.js) |
 | The page | [src/options_journal/web/template.html](src/options_journal/web/template.html) |
 | The build command | [src/options_journal/build.py](src/options_journal/build.py) |
 | The stored file and its bucket | [src/options_journal/store.py](src/options_journal/store.py) |

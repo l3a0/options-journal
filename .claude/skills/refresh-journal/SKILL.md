@@ -36,11 +36,14 @@ is in the same folder, in `artifact.txt`.
    with `as_file`. When the reply gives a `nextCursor`, ask again and join the
    files. When it holds no documents, leave it out of step 4.
 4. **Build.** Run `uv run options-journal` with every file from steps 1 to 3. It
-   saves to the bucket and prints the trade count, the total and the page's
-   path. When it refuses a file that lost entries, find out why before adding
-   `--allow-fewer`.
-5. **Update the page.** Call `get_artifact`. If its `read` value is not `owner`,
+   saves to the bucket and prints the page's path. When it refuses a file that
+   lost entries, find out why before adding `--allow-fewer`.
+5. **Check the page.** Run `node tests/js/totals.js` with the page's path. It
+   opens the page as a browser would and prints the count and total of the
+   trades closed in the settings' year, and each account's latest trade. When it
+   fails or the numbers look wrong, stop.
+6. **Update the page.** Call `get_artifact`. If its `read` value is not `owner`,
    stop and ask, because the page holds every trade. Copy the built page into the
    scratchpad and publish it as `index.html` with `publish_files`.
-6. **Report** the trade count, the total and the latest trade date for each
+7. **Report** the trade count, the total and the latest trade date for each
    account, in the chat only.

@@ -1,6 +1,6 @@
 /* ============================================================================
-   Trade engine for the page. engine.py implements the same rules, and
-   tests/test_parity.py holds the two together.
+   Trade engine. The page runs it on its stored history when it opens, and again
+   on what a refresh adds. tests/test_engine.py runs it under Node.
    - per-contract FIFO realized P/L (oldest lot closed first);
      direction always from the OPEN lot (a close only consumes its matching side)
    - OPTIONEXPIRATION / OPTIONASSIGNMENT / OPTIONEXERCISE => close at $0 (premium retained)
@@ -113,7 +113,7 @@
     return { account: account, why: why, date: date, ticker: ticker || '', action: action, size: size, cash: cash };
   }
 
-  // Entries the broker sent with a part missing, or more than once. They are read by day, so a
+  // Entries sent more than once, or with a part missing or at odds with the rest. Read by day, so a
   // build and a refresh name the same copy of a repeat.
   function doubtfulFills(activities, account, year) {
     var out = [], seen = new Set();
