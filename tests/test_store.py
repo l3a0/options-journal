@@ -9,7 +9,7 @@ import pytest
 
 from options_journal import build, sample
 from options_journal.store import Store
-from tests.test_build import ACCOUNTS, FILES, block, home, reply, run, save
+from tests.test_build import ACCOUNTS, FILES, UNREADABLE, block, home, reply, run, save
 
 __all__ = ["home"]
 
@@ -32,9 +32,11 @@ if args[:2] == ["s3api", "get-object"]:
         fail("NoSuchKey")
     shutil.copy(versions[-1], args[args.index("--key") + 2])
     print(json.dumps({{"ETag": tag}}))
+    if (folder / "joined").exists():  # another computer saves right after this one reads
+        shutil.copy(versions[-1], folder / f"v{{len(versions) + 1:03d}}")
 elif args[:2] == ["s3api", "put-object"]:
     asked = flag("--if-match") if versions else flag("--if-none-match")
-    if (folder / "raced").exists() or asked != (tag or "*"):
+    if asked != (tag or "*"):
         fail("PreconditionFailed")
     new = folder / f"v{{len(versions) + 1:03d}}"
     shutil.copy(flag("--body"), new)
@@ -100,7 +102,10 @@ def test_a_local_file_goes_up_to_an_empty_bucket(home, bucket):
 
 @pytest.mark.parametrize(
     ("trouble", "message"),
-    [("raced", "saved from somewhere else"), ("refuses", "AWS refused get-object: .*AccessDenied")],
+    [
+        ("joined", "saved from somewhere else"),
+        ("refuses", "AWS refused get-object: .*AccessDenied"),
+    ],
 )
 def test_a_save_the_bucket_refuses_changes_nothing(home, bucket, trouble, message):
     page = run(home, *FILES)
@@ -111,9 +116,17 @@ def test_a_save_the_bucket_refuses_changes_nothing(home, bucket, trouble, messag
         run(home, "positions.json")
     assert (home / "data" / "journal.db").read_bytes() == stored
     assert (home / "data" / "build" / "journal.html").read_text("utf-8") == page
-    assert versions(bucket) == ["v001"]
+    assert versions(bucket) == (["v001", "v002"] if trouble == "joined" else ["v001"])
     (bucket / trouble).unlink()
     assert run(home) == page
+
+
+def test_a_file_that_cannot_make_a_page_is_not_saved_to_the_bucket(home, bucket):
+    run(home, *FILES)
+    reply(home / "b.txt", ACCOUNTS[1]["id"], [*sample.activities()["Account B"], UNREADABLE])
+    with pytest.raises(SystemExit, match="cannot read"):
+        run(home, "b.txt")
+    assert versions(bucket) == ["v001"]
 
 
 def test_without_the_aws_command_line_the_build_says_so(home, bucket, monkeypatch):

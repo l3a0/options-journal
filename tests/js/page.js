@@ -107,7 +107,8 @@ function openPage(file, { storage = {}, kept = { ...storage }, claude, now = '20
 
 // Stands in for the page's database on claude.ai. Two pages may share one. Like the real one, it
 // gives a document's fields back in its own order, and update() refuses a document that is not
-// there and leaves the fields it is not given.
+// there and leaves the fields it is not given. While `quiet`, no page hears of a write, as when
+// the news of it is still on its way.
 function database(docs = {}) {
   const inOrder = (v) => (v && typeof v === 'object' && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, inOrder(v[k])])) : v);
@@ -123,11 +124,11 @@ function database(docs = {}) {
   const write = async (id, next) => {
     if (db.broken) throw Object.assign(new Error(db.broken), { code: 'unavailable' });
     docs[id] = structuredClone(next);
-    watching.forEach((w) => w.next(snapshot()));
+    if (!db.quiet) watching.forEach((w) => w.next(snapshot()));
   };
   const turns = {};
   const db = {
-    docs, watching, snapshot, broken: '', busy: false, onTurn() {},
+    docs, watching, snapshot, broken: '', busy: false, quiet: false, onTurn() {},
     collection: (name) => {
       if (name !== 'notes') throw new TypeError(name);
       return {

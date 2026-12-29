@@ -347,6 +347,12 @@ test('an open position is flagged once it is losing after more than seven days',
 });
 
 test('the year picked limits the tables, and the to-date figures stay on today', () => {
+  const five = openPage(PAGE);
+  five.run(`allTrades=${JSON.stringify(FIVE)}.map(enrich); assignIds(allTrades)`);
+  pickYear(five, '2025');
+  assert.deepEqual(['kpi-ytd', 'kpi-mtd', 'kpi-wtd'].map(five.kpi), ['$100.00', '-$100.00', '-$50.00']);
+  assert.equal(five.kpi('kpi-gains'), five.run("fmtT(100)+' / '+fmtT(0)"));
+  assert.match(five.kpi('kpi-win'), /^100/);
   const page = openPage(PAGE);
   const ytd = page.kpi('kpi-ytd');
   const of = (year) => page.seed.trades.filter((t) => t.exit_date.startsWith(year)).length;
@@ -468,6 +474,31 @@ test('a copy kept from an earlier visit is shown, and nothing is written from it
   await settle();
   assert.deepEqual(files, []);
   assert.deepEqual(db.docs, before);
+});
+
+test('saving and restoring leave the other notes of the month alone', async () => {
+  const [second, third] = ['FAKE', 'TEST'].map((name) => KEY.replace('DEMO', name));
+  const words = (db) => Object.values(db.docs).flatMap((d) => Object.values(d.notes || {})).map((n) => n.notes).sort();
+  const { page, db } = await online({ [MONTH]: { notes: { [second]: { notes: 'b', ts: 1 } } } });
+  await write(page, KEY, 'a');
+  assert.deepEqual(words(db), ['a', 'b']);
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({ [third]: { notes: 'c', ts: 1 },
+    [KEY.replace('DEMO', 'MORE')]: { notes: 'd', ts: 1 }, [OTHER]: { notes: 'e', ts: 1 } }))})`);
+  assert.deepEqual(words(db), ['a', 'b', 'c', 'd', 'e']);
+});
+
+test('news still on its way does not cost a note or a review', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  db.quiet = true;
+  db.docs[MONTH].notes[KEY] = { notes: 'from the phone', ts: 9 };
+  await write(page, KEY, 'from here');
+  assert.match(page.node('#m-error').textContent, /Another window/);
+  assert.equal(db.docs[MONTH].notes[KEY].notes, 'from the phone');
+  await page.run("logReview('weekly')");
+  await page.run("logReview('daily')");
+  const added = [{ type: 'monthly', at: '2026-01-01' }];
+  await page.run(`restoreNotes(${JSON.stringify(backupFile({}, added))})`);
+  assert.equal(Object.keys(db.docs['review-log'].reviews).length, 3);
 });
 
 test('a restore keeps a newer note another device saved a moment ago', async () => {

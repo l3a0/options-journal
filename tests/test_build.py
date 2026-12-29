@@ -54,9 +54,13 @@ def test_saved_replies_build_the_same_page_as_the_sample(home, tmp_path):
     assert ours | {"snapshot_asof": ""} == theirs | {"snapshot_asof": ""}
 
 
-def test_a_later_build_needs_only_what_is_new(home):
+def test_a_later_build_needs_only_what_is_new(home, capsys):
     whole = run(home, *FILES)
+    closed = [t for t in block(whole, "seed-data")["trades"] if t["exit_date"] >= "2026"]
+    total = sum(t["trade_pl"] for t in closed)
+    assert f"{len(closed)} trades closed in 2026, {total:,.2f} in all" in capsys.readouterr().out
     assert run(home) == whole
+    assert run(home, *FILES) == whole  # the same history again is not a second copy of it
     save(home / "positions.json", {"positions": sample.positions()[1:]})
     fewer = block(run(home, "positions.json"), "seed-data")
     assert len(fewer["live"]) == len(sample.positions()) - 1
