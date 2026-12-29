@@ -617,7 +617,7 @@ test('what the totals leave out is listed for the account and the year on screen
   const shown = () => page.node('#left-out').style.display === 'block';
   const count = () => page.text('#left-out-count');
   assert.equal(page.rows('left-out-table'), 2); // the sample's lone close and its unreported expiry
-  assert.equal(count(), 'From the broker: 2 entries are left out of these totals');
+  assert.equal(count(), 'From the broker: 2 entries are left out of the 2026 totals');
   assert.match(page.text('#left-out-table tbody'),
     /2026-03-20 Account A Sold 1 TEST 260417C00065000 \$80\.00 No It closes an option/);
   assert.match(page.text('#left-out-table tbody'),
@@ -630,6 +630,8 @@ test('what the totals leave out is listed for the account and the year on screen
   assert.ok(!shown());
   pickYear(page, 'ALL');
   assert.ok(shown());
+  assert.equal(count(), 'From the broker: 2 entries are left out of the totals');
+  pickYear(page, '2026');
 
   // A refresh rebuilds the list. The ids of stored fills are in the page, so a repeat of one is seen.
   const total = page.kpi('kpi-ytd');
@@ -639,7 +641,7 @@ test('what the totals leave out is listed for the account and the year on screen
     return { ...reply, activities: [...reply.activities, { ...last, id: page.seed.history['Account A'].rows[0].id },
       { ...last, id: 'new', type: 'SELL', option_type: '' }] };
   });
-  assert.equal(count(), 'From the broker: 3 entries are left out of these totals, and 1 entry is in doubt');
+  assert.equal(count(), 'From the broker: 3 entries are left out of the 2026 totals, and 1 entry is in doubt');
   assert.match(page.text('#left-out-table tbody'), /No The broker did not say/);
   assert.match(page.text('#left-out-table tbody'), /Maybe twice The broker sent it more than once/);
   assert.equal(page.kpi('kpi-ytd'), total);
@@ -652,7 +654,7 @@ test('every reason a fill is listed has its words', () => {
   assert.equal(page.rows('left-out-table'), whys.length);
   assert.doesNotMatch(page.text('#left-out-table tbody'), /undefined/);
   assert.equal(page.text('#left-out-count'),
-    'From the broker: 3 entries are left out of these totals, and 3 entries are in doubt');
+    'From the broker: 3 entries are left out of the 2026 totals, and 3 entries are in doubt');
 });
 
 test('a refresh adds a new trade and takes a corrected one, without counting any twice', async () => {

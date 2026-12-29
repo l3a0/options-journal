@@ -1069,9 +1069,10 @@ function renderLeftOut(){
   const rows=allLeftOut.filter(x=>(currentView==='ALL'||x.account===currentView)&&(currentYear==='ALL'||x.date.slice(0,4)===currentYear));
   document.getElementById('left-out').style.display=rows.length?'block':'none';
   const missing=rows.filter(x=>LEFT_OUT[x.why][0]==='No').length, doubtful=rows.length-missing;
+  const totals=currentYear==='ALL' ? 'the totals' : `the ${currentYear} totals`;   // the figures to date above keep to today's year
   const say=(n,one,many)=>n?[n+' '+(n===1?one:many)]:[];
   document.getElementById('left-out-count').textContent='From the broker: '+[
-    ...say(missing,'entry is left out of these totals','entries are left out of these totals'),
+    ...say(missing,'entry is left out of '+totals,'entries are left out of '+totals),
     ...say(doubtful,'entry is in doubt','entries are in doubt')].join(', and ');
   document.querySelector('#left-out-table tbody').innerHTML=rows.map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.account)}</td><td>${esc(x.action)} ${fmtN(x.size,0)} ${esc(x.ticker)}</td><td class="num ${cls(x.cash)}">${fmt$(x.cash)}</td><td>${LEFT_OUT[x.why][0]}</td><td>${LEFT_OUT[x.why][1]}</td></tr>`).join('');
 }
