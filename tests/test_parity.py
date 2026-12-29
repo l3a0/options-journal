@@ -34,7 +34,7 @@ def tangled(seed):
 
 
 def odd():
-    """What the sample leaves out: a strike with decimals, open legs, and an event with a fee."""
+    """What the sample leaves out: strikes with decimals, an event with a fee or too many units."""
     fill, sto, bto = sample.fill, sample.STO, sample.BTO
     return [
         fill("2026-05-01", "DEMO 2026-06-18 C 142.5", sto, -2, 300.0),
@@ -46,12 +46,31 @@ def odd():
         fill("2026-12-02", "TEST 2027-01-15 C 52.5", sto, -1, 90.0),
         fill("2026-12-02", "TEST 2027-02-19 C 52.5", bto, 1, -160.0),
         fill("2026-12-03", "TEST 2027-03-19 C 57.5", bto, 1, -75.0),
+        fill("2026-09-01", "MOCK 2026-09-18 C 100", bto, 2, -200.0),
+        fill("2026-09-18", "MOCK 2026-09-18 C 100", "OPTIONEXPIRATION", -3, 0),
+        fill("2026-09-18", "MOCK 2026-09-18 C 100", sample.BTC, 1, -5.0),
     ]
 
 
-CASES = {"sample": sample.activities(), "odd": {"Account A": odd()}} | {
-    f"tangled {seed}": {"Account A": tangled(seed)} for seed in range(12)
-}
+def marked_as_closes(seed):
+    """Day trades with every third one's opening fills marked as closing."""
+    rows = sample.random_spreads(seed=seed, count=60)
+    for i, row in enumerate(rows):
+        row["trade_date"] = rows[i - i % 4]["trade_date"]
+        if i // 4 % 3 == 0:
+            row["option_type"] = row["option_type"].replace("OPEN", "CLOSE")
+    contract = "MOCK 2025-11-21 C 110"
+    return rows + [
+        sample.fill("2025-10-09", contract, sample.BTC, 1, -300.0),
+        sample.fill("2025-10-09", contract, sample.STC, -1, 450.0),
+    ]
+
+
+CASES = (
+    {"sample": sample.activities(), "odd": {"Account A": odd()}}
+    | {f"tangled {seed}": {"Account A": tangled(seed)} for seed in range(12)}
+    | {f"marked as closes {seed}": {"Account A": marked_as_closes(seed)} for seed in range(4)}
+)
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -86,6 +105,14 @@ def test_the_tangled_cases_reach_every_kind_of_pairing():
             for t in build_trades(rows, label, today=sample.TODAY, year="2026")["trades"]:
                 kinds.add(t["spread_type"])
     assert kinds >= {"", "Calendar", "Diagonal", "Bull Put Spread", "Bear Call Spread"}
+
+
+def test_every_day_trade_marked_as_two_closes_is_counted():
+    rows = marked_as_closes(0)
+    built = build_trades(rows, "Account A", today=sample.TODAY, year="2026")
+    total = sum(t["trade_pl"] for t in built["trades"])
+    moved = sum(r["amount"] for r in rows if r["trade_date"] >= "2026")
+    assert total == pytest.approx(moved, abs=0.05)
 
 
 def test_a_strike_is_written_whole():

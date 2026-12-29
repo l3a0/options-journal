@@ -4,6 +4,8 @@
    - per-contract FIFO realized P/L (oldest lot closed first);
      direction always from the OPEN lot (a close only consumes its matching side)
    - OPTIONEXPIRATION / OPTIONASSIGNMENT / OPTIONEXERCISE => close at $0 (premium retained)
+   - a buy and a sell of one contract on one day, both marked as closing with nothing
+     open for either, are one round trip when their sizes are equal
    - verticals combined for display; open positions past expiry are excluded as stale
    `amount` is already net of fees.
    ============================================================================ */
@@ -41,7 +43,7 @@
   }
 
   function realizedLegs(activities, account, today, year) {
-    var lots = {}, legTrades = [], openLots = [];
+    var lots = {}, legTrades = [], openLots = [], strays = [];
     var rows = normalize(activities);
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i], tk = r.ticker;
@@ -81,6 +83,8 @@
         remaining -= chunk;
         if (Math.abs(lot.qty) < EPS) lots[tk].splice(li, 1);
       }
+      if (remaining > EPS && r.date >= year)
+        strays.push({ fill: r, size: remaining, cash: r.amount * (remaining / closeUnits) });
     }
     for (var t in lots) {
       for (var j = 0; j < lots[t].length; j++) {
@@ -92,7 +96,35 @@
         }
       }
     }
-    return { legTrades: legTrades, openLots: openLots };
+    return { legTrades: legTrades, openLots: openLots, roundTrips: roundTrips(strays, legTrades, account) };
+  }
+
+  // Day trades the broker marked as closing on both sides, one leg per contract and day. Which side
+  // came first is unknown: take the side of the contract's other trade that day, or else long.
+  function roundTrips(strays, legs, account) {
+    var groups = {}, out = [];
+    strays.forEach(function (s) { var k = s.fill.ticker + '|' + s.fill.date; (groups[k] = groups[k] || []).push(s); });
+    var total = function (part, of) { return part.reduce(function (n, s) { return n + of(s); }, 0); };
+    var sizeOf = function (s) { return s.size; }, cashOf = function (s) { return s.cash; };
+    var paidOf = function (s) { return s.fill.price * s.size; };
+    for (var k in groups) {
+      var bought = groups[k].filter(function (s) { return s.fill.closeSide === 'short'; });
+      var sold = groups[k].filter(function (s) { return s.fill.closeSide === 'long'; });
+      var size = total(bought, sizeOf), f = groups[k][0].fill;
+      if (!bought.length || Math.abs(size - total(sold, sizeOf)) > EPS) continue;
+      var other = legs.find(function (x) { return x.ticker === f.ticker && x.exit_date === f.date; });
+      var side = other ? other.side : 'Long';
+      var first = side === 'Long' ? bought : sold, last = side === 'Long' ? sold : bought;
+      var openCash = total(first, cashOf), closeCash = total(last, cashOf);
+      out.push({
+        account: account, ticker: f.ticker, underlying: f.underlying, expiry: f.expiry,
+        kind: f.kind, strike: f.strike, side: side, size: size,
+        entry_date: f.date, exit_date: f.date,
+        entry_price: total(first, paidOf) / size, exit_price: total(last, paidOf) / size,
+        open_cash: openCash, close_cash: closeCash, pl: openCash + closeCash, reason: null
+      });
+    }
+    return out;
   }
 
   function spreadName(kind, longK, shortK) {
@@ -410,7 +442,8 @@
     var today = opts.today || new Date().toISOString().slice(0, 10);
     var year = opts.year || (today.slice(0, 4) + ''); // YTD of current year
     var rl = realizedLegs(activities, account, today, year);
-    return { trades: combineSpreads(rl.legTrades), openPositions: combineOpen(rl.openLots.map(function (o) { return Object.assign({}, o); })), legs: rl.legTrades, openLots: rl.openLots };
+    // Round trips pair among themselves and come last, so no other trade's note key changes.
+    return { trades: combineSpreads(rl.legTrades).concat(combineSpreads(rl.roundTrips)), openPositions: combineOpen(rl.openLots.map(function (o) { return Object.assign({}, o); })), legs: rl.legTrades, openLots: rl.openLots };
   }
 
   var api = { buildTrades: buildTrades, normalize: normalize };

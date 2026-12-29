@@ -67,15 +67,21 @@ gap in two steps.
 1. **Match.** Each contract keeps a queue of open lots, and a close takes the
    oldest lot of its side first. An expiration, an assignment or an exercise
    closes a lot at zero, so a short keeps its premium and a long books its
-   cost.
+   cost. A broker sometimes marks both halves of a day trade as closing, so
+   neither half finds an open lot. When a contract's leftover buys and sells on
+   one day are the same size, they count as one round trip. Which half came
+   first is a guess that changes the trade's side and not its profit. Such a
+   trade is a row of its own, so the notes on other trades keep their keys.
 2. **Pair.** Legs that belong together become one spread. Legs of one expiry
    pair by nearest strike first. What is left pairs across expiries, as a
    calendar when the strikes match and a diagonal when they do not. Pairing
    moves profit between rows and never changes the total, which a test checks.
 
-The broker does not say which legs were one order, so pairing is a guess drawn
-from dates and strikes. Two spreads opened on one day with crossed strikes can
-pair differently from how they were traded. The total stays right.
+SnapTrade does not say which legs were one order. Its history and its order
+list give each fill a reference of its own and a date with no time. So pairing
+is a guess drawn from dates and strikes. Two spreads opened on one day with
+crossed strikes can pair differently from how they were traded. The total stays
+right.
 
 The rules exist twice, in `engine.py` for the build and in `engine.js` for the
 page's Refresh button. A test builds the same made-up history with both and
@@ -84,9 +90,9 @@ buys is a second opinion, since a mistake has to be made in two languages to
 pass.
 
 One gap is known. The engines leave out what they cannot match, and the page
-does not say so. That covers a close with no opening fill, a fill the broker
-did not mark as opening or closing, and an option past its expiry that the
-broker never reported as expired. The totals leave those out too.
+does not say so. That covers any other close with no opening fill, a fill the
+broker did not mark as opening or closing, and an option past its expiry that
+the broker never reported as expired. The totals leave those out too.
 [#7](https://github.com/l3a0/options-journal/issues/7) makes the page
 show them.
 

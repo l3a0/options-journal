@@ -79,11 +79,56 @@ def closed(name):
             [("MOCK  260116C00120000", "", "Long", 2, -500.0, 140.0)],
         ),
         ("a close whose opening fill is missing", []),
+        (
+            "a second round trip marked as closing on both sides",
+            [
+                ("MOCK 100/105C 09-18", "Bull Call Spread", "Long", 2, -200.0, 20.0),
+                ("MOCK 100/105C 09-18", "Bull Call Spread", "Long", 2, -210.0, 10.0),
+            ],
+        ),
         ("an expiry the broker never reported", []),
     ],
 )
 def test_a_scenario_closes_as_worked_by_hand(name, expected):
     assert closed(name) == expected
+
+
+def strays(*sizes, days=("2026-08-25", "2026-08-25"), first=()):
+    """One contract bought and then sold, both marked as closing."""
+    contract, (bought, sold) = "MOCK 2026-09-18 C 100", sizes
+    return [
+        *(sample.fill(days[0], contract, *f) for f in first),
+        sample.fill(days[0], contract, sample.BTC, bought, -100.0 * bought),
+        sample.fill(days[1], contract, sample.STC, -sold, 130.0 * sold),
+    ]
+
+
+def test_a_round_trip_marked_as_two_closes_counts_only_when_it_is_whole():
+    (trade,) = run(strays(2, 2))["trades"]
+    assert (trade["side"], trade["entry_price"], trade["exit_price"]) == ("Long", 1.0, 1.3)
+    assert (trade["size"], trade["entry_cash"], trade["trade_pl"]) == (2, -200.0, 60.0)
+    assert run(strays(2, 3))["trades"] == []
+    assert run(strays(2, 2, days=("2026-08-25", "2026-08-26")))["trades"] == []
+    assert run(strays(2, 2), year="2027")["trades"] == []
+
+
+def test_a_round_trip_takes_only_what_the_open_lots_left_and_their_side():
+    """A sale of three, closed by a buy of five, leaves two bought against the two sold."""
+    trades = run(strays(5, 2, first=[(sample.STO, -3, 360.0)]))["trades"]
+    assert [(t["side"], t["size"], t["entry_cash"], t["trade_pl"]) for t in trades] == [
+        ("Short", 3, 360.0, 60.0),
+        ("Short", 2, 260.0, 60.0),
+    ]
+
+
+def test_an_expiration_is_never_half_of_a_round_trip():
+    contract = "MOCK 2026-09-18 C 100"
+    rows = [
+        sample.fill("2026-09-01", contract, sample.BTO, 2, -200.0),
+        sample.fill("2026-09-18", contract, "OPTIONEXPIRATION", -3, 0),
+        sample.fill("2026-09-18", contract, sample.BTC, 1, -5.0),
+    ]
+    assert [(t["size"], t["trade_pl"]) for t in run(rows)["trades"]] == [(2, -200.0)]
 
 
 def test_the_oldest_short_closes_first_and_total_profit_is_the_cash_that_moved():

@@ -10,7 +10,9 @@ The rules:
    that opened it, and a close consumes only lots of its own side.
 2. An expiration, assignment or exercise closes the lot at zero, so a short keeps its premium
    and a long books its cost.
-3. Legs are paired into spreads for display, which never changes the total. Verticals pair
+3. A buy and a sell of one contract on one day, both marked as closing with nothing open for
+   either, are one round trip. It counts only when the sizes are equal.
+4. Legs are paired into spreads for display, which never changes the total. Verticals pair
    first, nearest strikes first. What is left pairs across expiries as a calendar (same
    strike) or a diagonal.
 
@@ -62,12 +64,12 @@ def normalize(activities):
 
 
 def match_fills(activities, account, *, today, year):
-    """First in, first out, per contract. Returns the closed legs and the lots still open.
+    """First in, first out, per contract. Returns closed legs, open lots and round trips.
 
     Every fill builds the lots, and only closes from `year` on are returned. A lot past its
     expiry with no event expired without the broker reporting it, so it is dropped.
     """
-    lots, legs = defaultdict(list), []
+    lots, legs, strays = defaultdict(list), [], []
     for r in normalize(activities):
         queue = lots[r["ticker"]]
         if r["opens"]:
@@ -113,6 +115,8 @@ def match_fills(activities, account, *, today, year):
             remaining -= size
             if abs(lot["qty"]) < EPS:
                 queue.remove(lot)
+        if remaining > EPS and r["date"] >= year:
+            strays.append(r | {"size": remaining, "cash": r["amount"] * (remaining / closing)})
     open_lots = [
         {
             "account": account,
@@ -124,7 +128,44 @@ def match_fills(activities, account, *, today, year):
         for lot in queue
         if abs(lot["qty"]) > EPS and not (lot["expiry"] and lot["expiry"] < today)
     ]
-    return legs, open_lots
+    return legs, open_lots, _round_trips(strays, legs, account)
+
+
+def _round_trips(strays, legs, account):
+    """The day trades a broker marked as closing on both sides, one leg per contract and day.
+
+    The broker does not say which side came first, which changes the label and not the profit.
+    The leg takes the side of the contract's other trade that day, or else long.
+    """
+    out = []
+    for (ticker, day), fills in _grouped(strays, "ticker date").items():
+        bought, sold = ([f for f in fills if f["side"] == s] for s in ("Short", "Long"))
+        size = sum(f["size"] for f in bought)
+        if not bought or abs(size - sum(f["size"] for f in sold)) > EPS:
+            continue
+        others = (x["side"] for x in legs if x["ticker"] == ticker and x["exit_date"] == day)
+        side = next(others, "Long")
+        first, last = (bought, sold) if side == "Long" else (sold, bought)
+        open_cash, close_cash = (sum(f["cash"] for f in part) for part in (first, last))
+        entry, exit_ = (sum(f["price"] * f["size"] for f in p) / size for p in (first, last))
+        out.append(
+            {
+                "account": account,
+                "ticker": ticker,
+                **{k: fills[0][k] for k in ("underlying", "expiry", "kind", "strike")},
+                "side": side,
+                "size": size,
+                "entry_date": day,
+                "exit_date": day,
+                "entry_price": entry,
+                "exit_price": exit_,
+                "open_cash": open_cash,
+                "close_cash": close_cash,
+                "pl": open_cash + close_cash,
+                "reason": None,
+            }
+        )
+    return out
 
 
 def combine_closed(legs):
@@ -197,9 +238,10 @@ def combine_open(open_lots):
 
 def build_trades(activities, account, *, today, year):
     """One account's closed trades, open positions and raw open lots."""
-    legs, open_lots = match_fills(activities, account, today=today, year=year)
+    legs, open_lots, round_trips = match_fills(activities, account, today=today, year=year)
     return {
-        "trades": combine_closed(legs),
+        # Round trips pair among themselves and come last, so no other trade's note key changes.
+        "trades": combine_closed(legs) + combine_closed(round_trips),
         "open_positions": combine_open(open_lots),
         "open_lots": open_lots,
     }

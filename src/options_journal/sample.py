@@ -134,6 +134,16 @@ SCENARIOS = {
     "a close whose opening fill is missing": [
         fill("2026-03-20", "TEST 2026-04-17 C 65", STC, -1, 80.0),
     ],
+    "a second round trip marked as closing on both sides": [
+        fill("2026-08-25", "MOCK 2026-09-18 C 100", BTO, 2, -400.0),
+        fill("2026-08-25", "MOCK 2026-09-18 C 105", STO, -2, 200.0),
+        fill("2026-08-25", "MOCK 2026-09-18 C 100", STC, -2, 450.0),
+        fill("2026-08-25", "MOCK 2026-09-18 C 105", BTC, 2, -230.0),
+        fill("2026-08-25", "MOCK 2026-09-18 C 100", BTC, 2, -420.0),
+        fill("2026-08-25", "MOCK 2026-09-18 C 105", STC, -2, 210.0),
+        fill("2026-08-25", "MOCK 2026-09-18 C 100", STC, -2, 440.0),
+        fill("2026-08-25", "MOCK 2026-09-18 C 105", BTC, 2, -220.0),
+    ],
     "an expiry the broker never reported": [
         fill("2026-06-15", "FAKE 2026-07-17 C 95", BTO, 1, -60.0),
     ],
