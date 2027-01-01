@@ -43,6 +43,7 @@ const refresh = async (page, change, asked) => {
   page.run('mcp=server');
   await page.run('refreshFromSnaptrade()');
 };
+const countDraws = (page) => page.run('let draws=0; const drawn=renderAll; renderAll=()=>{ draws++; drawn(); }');
 const pickYear = (page, year) => {
   page.node('#year-pick').value = year;
   page.node('#year-pick').fire('change');
@@ -84,6 +85,8 @@ test('the figures match five trades worked by hand', () => {
     [330, -130, 3, 2, 100]);
   assert.match(page.text('#weekly-table tbody'),
     /2026-12-14 2 -\$50\.00 2026-11-30 2 \$150\.00 2025-12-29 1 \$100\.00/);
+  assert.equal(page.text('#daily-table tbody'), ['2026-12-18 Account B 1 -$80.00', '2026-12-14 Account B 1 $30.00',
+    '2026-12-04 Account A 1 -$50.00', '2026-11-30 Account A 1 $200.00', '2025-12-30 Account A 1 $100.00'].join(' '));
   assert.match(page.text('#premium-table tbody'), /10\.2%/); // kept 170 of 1,660 collected
   page.node('#tabs').added[1].fire('click');
   assert.equal(page.kpi('kpi-ytd'), '-$50.00');
@@ -480,6 +483,104 @@ test('on claude.ai the notes come from the database, and none are kept in the br
   assert.match(page.node('#prog-pct').textContent, /^1 \//);
   assert.equal(page.kept[NOTES], undefined);
 });
+
+test('a save draws the page once, and news of the review log alone does not', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} }, '2026-07': { notes: { [OTHER]: NOTE } } });
+  countDraws(page);
+  const draws = () => { const n = page.get('draws'); page.run('draws=0'); return n; };
+  await write(page, KEY, 'the first of the day'); // logs a review too
+  assert.equal(Object.keys(db.docs['review-log'].reviews).length, 1);
+  assert.equal(draws(), 1);
+  assert.notEqual(page.node('#last-review').textContent, 'never');
+  db.watching[0].next(db.snapshot()); // the same notes again
+  assert.equal(draws(), 0);
+  const turned = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v);
+  const again = db.snapshot();
+  again.docs = again.docs.map((d) => ({ ...d, data: () => turned(d.data()) })).reverse();
+  db.watching[0].next(again); // and again, with everything in another order
+  assert.equal(draws(), 0);
+  const other = (await online({}, { db })).page;
+  await write(other, KEY, 'the same note, changed elsewhere');
+  assert.equal(draws(), 1);
+  other.run(`openEditor(${JSON.stringify(KEY)})`);
+  other.all('#m-grade button')[0].fire('click'); // the words stay as they are
+  await other.node('#m-save').fire('click');
+  assert.equal(draws(), 1);
+  await other.run("logReview('monthly')");
+  assert.equal(draws(), 0);
+  assert.notEqual(page.node('#rev-monthly').textContent, 'never');
+  other.node('#stop-slider').value = 80;
+  other.node('#stop-slider').fire('input');
+  await other.node('#stop-slider').fire('change');
+  assert.equal(draws(), 1);
+  assert.equal(page.run('riskOf({ entry_cash: 200 })'), 160);
+  other.run(`openEditor(${JSON.stringify(KEY)})`);
+  await other.node('#m-clear').fire('click');
+  assert.equal(draws(), 1);
+});
+
+test('a note whose news arrives after its save is drawn then', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  countDraws(page);
+  db.quiet = true;
+  await write(page, KEY, 'x');
+  assert.equal(page.node('#overlay').classList.contains('open'), false);
+  assert.equal(page.get('draws'), 0);
+  db.watching[0].next(db.snapshot());
+  assert.equal(page.get('draws'), 1);
+  assert.match(page.node('#prog-pct').textContent, /^1 \//);
+});
+
+test('a click on a journal row opens its note', () => {
+  const page = openPage(PAGE);
+  const body = page.node('#journal-table tbody');
+  let drawn = ''; let rows = []; // new rows each time the table is written, as in a browser
+  body.querySelectorAll = (selector) => {
+    assert.equal(selector, 'tr');
+    if (drawn !== body.innerHTML) {
+      drawn = body.innerHTML;
+      rows = [...drawn.matchAll(/data-id="([^"]+)"/g)].map(([, id]) => (
+        { dataset: { id }, addEventListener(kind, act) { this[kind] = act; } }));
+    }
+    return rows;
+  };
+  body.innerHTML = '';
+  page.run('renderAll()');
+  const row = body.querySelectorAll('tr')[1];
+  row.click();
+  assert.equal(page.node('#overlay').classList.contains('open'), true);
+  assert.equal(page.get('editing'), row.dataset.id);
+});
+
+test('the tables empty when nothing matches', () => {
+  const page = openPage(PAGE);
+  page.run("fSym='NO SUCH SYMBOL'; renderJournalTable()");
+  assert.equal(page.rows('journal-table'), 0);
+  page.run('allTrades=[]; renderAll()');
+  assert.equal(page.rows('daily-table'), 0);
+});
+
+test('saving a note in a file draws the page once', async () => {
+  const page = openPage(PAGE);
+  countDraws(page);
+  await write(page, KEY, 'x');
+  assert.equal(page.get('draws'), 1);
+});
+
+// Each += on innerHTML has the browser read the whole table again, so a long one took seconds.
+for (const table of ['journal', 'daily']) {
+  test(`the ${table} table is written in one go`, () => {
+    const page = openPage(PAGE);
+    const body = page.node(`#${table}-table tbody`);
+    let writes = 0;
+    const { get, set } = Object.getOwnPropertyDescriptor(body, 'innerHTML');
+    Object.defineProperty(body, 'innerHTML', { get, set(html) { writes++; set.call(this, html); } });
+    page.run('renderAll()');
+    assert.equal(writes, 1);
+    assert.ok(page.rows(`${table}-table`) > 2);
+  });
+}
 
 test('two devices do not undo each other', async () => {
   const db = database();
