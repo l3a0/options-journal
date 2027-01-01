@@ -494,6 +494,12 @@ test('a save draws the page once, and news of the review log alone does not', as
   assert.notEqual(page.node('#last-review').textContent, 'never');
   db.watching[0].next(db.snapshot()); // the same notes again
   assert.equal(draws(), 0);
+  const turned = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, turned(x)])) : v);
+  const again = db.snapshot();
+  again.docs = again.docs.map((d) => ({ ...d, data: () => turned(d.data()) })).reverse();
+  db.watching[0].next(again); // and again, with everything in another order
+  assert.equal(draws(), 0);
   const other = (await online({}, { db })).page;
   await write(other, KEY, 'the same note, changed elsewhere');
   assert.equal(draws(), 1);
@@ -530,7 +536,8 @@ test('a click on a journal row opens its note', () => {
   const page = openPage(PAGE);
   const body = page.node('#journal-table tbody');
   let drawn = ''; let rows = []; // new rows each time the table is written, as in a browser
-  body.querySelectorAll = () => {
+  body.querySelectorAll = (selector) => {
+    assert.equal(selector, 'tr');
     if (drawn !== body.innerHTML) {
       drawn = body.innerHTML;
       rows = [...drawn.matchAll(/data-id="([^"]+)"/g)].map(([, id]) => (
@@ -540,8 +547,18 @@ test('a click on a journal row opens its note', () => {
   };
   body.innerHTML = '';
   page.run('renderAll()');
-  body.querySelectorAll()[0].click();
+  const row = body.querySelectorAll('tr')[1];
+  row.click();
   assert.equal(page.node('#overlay').classList.contains('open'), true);
+  assert.equal(page.get('editing'), row.dataset.id);
+});
+
+test('the tables empty when nothing matches', () => {
+  const page = openPage(PAGE);
+  page.run("fSym='NO SUCH SYMBOL'; renderJournalTable()");
+  assert.equal(page.rows('journal-table'), 0);
+  page.run('allTrades=[]; renderAll()');
+  assert.equal(page.rows('daily-table'), 0);
 });
 
 test('saving a note in a file draws the page once', async () => {
