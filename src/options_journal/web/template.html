@@ -428,6 +428,7 @@ const LOG = 'review-log';   // the one document that holds the review log and th
 const monthOf = (id) => id.split('|')[3].slice(0,7);
 // The database gives a note's fields back in its own order, so notes are compared as sorted text.
 const textOf = (note) => note ? JSON.stringify(note, Object.keys(note).sort()) : '';
+const sameNotes = (a, b) => { const ids=Object.keys(a); return ids.length===Object.keys(b).length && ids.every(id=>textOf(a[id])===textOf(b[id])); };
 // An address in an error can hold a key after its question mark, so that part is left out.
 const why = (e) => String((e && (e.message || e.code)) || 'error').replace(/\?\S*/g, '');
 // The saved notes, or null when what is saved cannot be read. Nothing is ever written over that.
@@ -492,14 +493,17 @@ async function openDatabase(){
   docs.onSnapshot((snap)=>{
     if(snap.metadata.fromCache && snap.empty) return;   // nothing has arrived yet
     if(!snap.metadata.fromCache){ clearTimeout(late); hostedProblem=''; }
-    const next={docs, notes:{}, reviews:[]};
+    const next={docs, notes:{}, reviews:[]}, stop=stopPct;
     for(const d of snap.docs){
       const data=d.data();
       if(d.id===LOG){ next.reviews=Object.values(data.reviews||{}); if(data.stopPct>0) showStop(data.stopPct); }
       else for(const [id,note] of Object.entries(data.notes||{})) if(note) next.notes[id]=note;
     }
     if(hosted || !snap.metadata.fromCache) hosted=next;
-    ann=next.notes; renderAll();
+    // The review log changes nothing below the progress line, so news of it alone draws only that.
+    const same=sameNotes(ann, next.notes) && stop===stopPct;
+    ann=next.notes;
+    if(same) renderProgress(); else renderAll();
   }, (e)=>{ clearTimeout(late); hostedProblem='The notes stopped updating ('+why(e)+'). Reload the page.'; renderNotesAlert(); });
 }
 let ann = readNotes() || {};
@@ -825,7 +829,8 @@ function renderJournalTable(){
   else if(fStatus==='journaled') ts=ts.filter(t=>isJournaled(t));
   if(fStruct) ts=ts.filter(t=>t.structure===fStruct);
   if(fSym) ts=ts.filter(t=>(t.underlying||'').toUpperCase().includes(fSym)||(t.market||'').toUpperCase().includes(fSym));
-  const tb=document.querySelector('#journal-table tbody'); tb.innerHTML='';
+  const tb=document.querySelector('#journal-table tbody');
+  let html='';   // added in one go, because each += on innerHTML reads the whole table again
   for(const t of ts){
     const x=ann[t.tradeId]||{}; const journaled=isJournaled(t);
     const sideTag = t.side==='Long'?'<span class="tag long">LONG</span>':'<span class="tag short">SHORT</span>';
@@ -835,7 +840,7 @@ function renderJournalTable(){
     const grade = x.grade?`<span class="grade ${esc(x.grade)}">${esc(x.grade)}</span>`:'';
     const emo = x.emotion>0? +x.emotion : '';
     const mis = (x.mistakes&&x.mistakes.length)? ` <span class="tag mis" title="${esc(x.mistakes.join(', '))}">${x.mistakes.length}⚠</span>`:'';
-    tb.innerHTML += `<tr class="${journaled?'':'untouched'}" data-id="${esc(t.tradeId)}">`+
+    html += `<tr class="${journaled?'':'untouched'}" data-id="${esc(t.tradeId)}">`+
       `<td>${t.exit_date}</td><td>${t.entry_date}</td><td>${esc(t.market)}</td>`+
       `<td>${esc(t.structure)}${sprd}</td><td>${sideTag}${evt}</td><td>${fmtN(t.size,0)}</td>`+
       `<td>${t.entry_dte==null?'—':t.entry_dte}</td><td>${t.bars_held}</td>`+
@@ -844,6 +849,7 @@ function renderJournalTable(){
       `<td>${grade}${mis}</td><td>${emo}</td>`+
       `<td>${x.setup?`<span class="tag setup">${esc(x.setup)}</span>`:(journaled?'✎':'<span style="color:#f59e0b">add ▸</span>')}</td></tr>`;
   }
+  tb.innerHTML=html;
   document.getElementById('jcount').textContent = ts.length+' trades · '+journaledCount(viewTrades())+' journaled';
   tb.querySelectorAll('tr').forEach(tr=> tr.addEventListener('click', ()=> openEditor(tr.dataset.id)));
 }
@@ -909,7 +915,8 @@ async function finishEdit(note){
     if(note && textOf({...readEditor(), ts:note.ts})!==textOf(note)){ opened=textOf(note); error.textContent='What was typed while saving is not saved yet. Save again.'; }
     else closeEditor();
   }
-  renderAll(); return true;
+  if(!HOSTED) renderAll();   // on claude.ai the database's news of the note draws it
+  return true;
 }
 
 // ---------- orchestration ----------
@@ -1006,8 +1013,7 @@ function renderDaily(){
   const ts=viewTrades(); const map={};
   for(const t of ts){ const k=t.exit_date+'|'+t.account; (map[k]=map[k]||{date:t.exit_date,account:t.account,pl:0,n:0}); map[k].pl+=t.trade_pl; map[k].n++; }
   const rows=Object.values(map).sort((a,b)=> b.date.localeCompare(a.date)||a.account.localeCompare(b.account));
-  const tb=document.querySelector('#daily-table tbody'); tb.innerHTML='';
-  rows.forEach(r=> tb.innerHTML+=`<tr><td>${r.date}</td><td>${esc(r.account)}</td><td>${r.n}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td></tr>`);
+  document.querySelector('#daily-table tbody').innerHTML=rows.map(r=>`<tr><td>${r.date}</td><td>${esc(r.account)}</td><td>${r.n}</td><td class="${cls(r.pl)}">${fmt$(r.pl)}</td></tr>`).join('');
 }
 function renderOpen(){
   const ps=viewOpen().slice().sort((a,b)=> a.cash_basis-b.cash_basis);

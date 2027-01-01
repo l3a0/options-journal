@@ -43,6 +43,7 @@ const refresh = async (page, change, asked) => {
   page.run('mcp=server');
   await page.run('refreshFromSnaptrade()');
 };
+const countDraws = (page) => page.run('let draws=0; const drawn=renderAll; renderAll=()=>{ draws++; drawn(); }');
 const pickYear = (page, year) => {
   page.node('#year-pick').value = year;
   page.node('#year-pick').fire('change');
@@ -480,6 +481,53 @@ test('on claude.ai the notes come from the database, and none are kept in the br
   assert.match(page.node('#prog-pct').textContent, /^1 \//);
   assert.equal(page.kept[NOTES], undefined);
 });
+
+test('a save draws the page once, and news of the review log alone does not', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  countDraws(page);
+  const draws = () => { const n = page.get('draws'); page.run('draws=0'); return n; };
+  await write(page, KEY, 'the first of the day'); // logs a review too
+  assert.equal(Object.keys(db.docs['review-log'].reviews).length, 1);
+  assert.equal(draws(), 1);
+  assert.notEqual(page.node('#last-review').textContent, 'never');
+  db.watching[0].next(db.snapshot()); // the same notes again
+  assert.equal(draws(), 0);
+  const other = (await online({}, { db })).page;
+  await write(other, KEY, 'the same note, changed elsewhere');
+  assert.equal(draws(), 1);
+  await other.run("logReview('monthly')");
+  assert.equal(draws(), 0);
+  assert.notEqual(page.node('#rev-monthly').textContent, 'never');
+  other.node('#stop-slider').value = 80;
+  other.node('#stop-slider').fire('input');
+  await other.node('#stop-slider').fire('change');
+  assert.equal(draws(), 1);
+  assert.equal(page.run('riskOf({ entry_cash: 200 })'), 160);
+  other.run(`openEditor(${JSON.stringify(KEY)})`);
+  await other.node('#m-clear').fire('click');
+  assert.equal(draws(), 1);
+});
+
+test('saving a note in a file draws the page once', async () => {
+  const page = openPage(PAGE);
+  countDraws(page);
+  await write(page, KEY, 'x');
+  assert.equal(page.get('draws'), 1);
+});
+
+// Each += on innerHTML has the browser read the whole table again, so a long one took seconds.
+for (const table of ['journal', 'daily']) {
+  test(`the ${table} table is written in one go`, () => {
+    const page = openPage(PAGE);
+    const body = page.node(`#${table}-table tbody`);
+    let writes = 0;
+    const { get, set } = Object.getOwnPropertyDescriptor(body, 'innerHTML');
+    Object.defineProperty(body, 'innerHTML', { get, set(html) { writes++; set.call(this, html); } });
+    page.run('renderAll()');
+    assert.equal(writes, 1);
+    assert.ok(page.rows(`${table}-table`) > 2);
+  });
+}
 
 test('two devices do not undo each other', async () => {
   const db = database();
