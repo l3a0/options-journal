@@ -428,7 +428,6 @@ const LOG = 'review-log';   // the one document that holds the review log and th
 const monthOf = (id) => id.split('|')[3].slice(0,7);
 // The database gives a note's fields back in its own order, so notes are compared as sorted text.
 const textOf = (note) => note ? JSON.stringify(note, Object.keys(note).sort()) : '';
-const sameNotes = (a, b) => { const ids=Object.keys(a); return ids.length===Object.keys(b).length && ids.every(id=>textOf(a[id])===textOf(b[id])); };
 // An address in an error can hold a key after its question mark, so that part is left out.
 const why = (e) => String((e && (e.message || e.code)) || 'error').replace(/\?\S*/g, '');
 // The saved notes, or null when what is saved cannot be read. Nothing is ever written over that.
@@ -500,8 +499,8 @@ async function openDatabase(){
       else for(const [id,note] of Object.entries(data.notes||{})) if(note) next.notes[id]=note;
     }
     if(hosted || !snap.metadata.fromCache) hosted=next;
-    // The review log changes nothing below the progress line, so news of it alone draws only that.
-    const same=sameNotes(ann, next.notes) && stop===stopPct;
+    // The review log shows only in what renderProgress draws, so news of it alone needs no more.
+    const same=JSON.stringify(ann)===JSON.stringify(next.notes) && stop===stopPct;
     ann=next.notes;
     if(same) renderProgress(); else renderAll();
   }, (e)=>{ clearTimeout(late); hostedProblem='The notes stopped updating ('+why(e)+'). Reload the page.'; renderNotesAlert(); });

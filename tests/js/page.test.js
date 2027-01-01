@@ -85,6 +85,8 @@ test('the figures match five trades worked by hand', () => {
     [330, -130, 3, 2, 100]);
   assert.match(page.text('#weekly-table tbody'),
     /2026-12-14 2 -\$50\.00 2026-11-30 2 \$150\.00 2025-12-29 1 \$100\.00/);
+  assert.equal(page.text('#daily-table tbody'), ['2026-12-18 Account B 1 -$80.00', '2026-12-14 Account B 1 $30.00',
+    '2026-12-04 Account A 1 -$50.00', '2026-11-30 Account A 1 $200.00', '2025-12-30 Account A 1 $100.00'].join(' '));
   assert.match(page.text('#premium-table tbody'), /10\.2%/); // kept 170 of 1,660 collected
   page.node('#tabs').added[1].fire('click');
   assert.equal(page.kpi('kpi-ytd'), '-$50.00');
@@ -483,7 +485,7 @@ test('on claude.ai the notes come from the database, and none are kept in the br
 });
 
 test('a save draws the page once, and news of the review log alone does not', async () => {
-  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  const { page, db } = await online({ [MONTH]: { notes: {} }, '2026-07': { notes: { [OTHER]: NOTE } } });
   countDraws(page);
   const draws = () => { const n = page.get('draws'); page.run('draws=0'); return n; };
   await write(page, KEY, 'the first of the day'); // logs a review too
@@ -494,6 +496,10 @@ test('a save draws the page once, and news of the review log alone does not', as
   assert.equal(draws(), 0);
   const other = (await online({}, { db })).page;
   await write(other, KEY, 'the same note, changed elsewhere');
+  assert.equal(draws(), 1);
+  other.run(`openEditor(${JSON.stringify(KEY)})`);
+  other.all('#m-grade button')[0].fire('click'); // the words stay as they are
+  await other.node('#m-save').fire('click');
   assert.equal(draws(), 1);
   await other.run("logReview('monthly')");
   assert.equal(draws(), 0);
@@ -506,6 +512,36 @@ test('a save draws the page once, and news of the review log alone does not', as
   other.run(`openEditor(${JSON.stringify(KEY)})`);
   await other.node('#m-clear').fire('click');
   assert.equal(draws(), 1);
+});
+
+test('a note whose news arrives after its save is drawn then', async () => {
+  const { page, db } = await online({ [MONTH]: { notes: {} } });
+  countDraws(page);
+  db.quiet = true;
+  await write(page, KEY, 'x');
+  assert.equal(page.node('#overlay').classList.contains('open'), false);
+  assert.equal(page.get('draws'), 0);
+  db.watching[0].next(db.snapshot());
+  assert.equal(page.get('draws'), 1);
+  assert.match(page.node('#prog-pct').textContent, /^1 \//);
+});
+
+test('a click on a journal row opens its note', () => {
+  const page = openPage(PAGE);
+  const body = page.node('#journal-table tbody');
+  let drawn = ''; let rows = []; // new rows each time the table is written, as in a browser
+  body.querySelectorAll = () => {
+    if (drawn !== body.innerHTML) {
+      drawn = body.innerHTML;
+      rows = [...drawn.matchAll(/data-id="([^"]+)"/g)].map(([, id]) => (
+        { dataset: { id }, addEventListener(kind, act) { this[kind] = act; } }));
+    }
+    return rows;
+  };
+  body.innerHTML = '';
+  page.run('renderAll()');
+  body.querySelectorAll()[0].click();
+  assert.equal(page.node('#overlay').classList.contains('open'), true);
 });
 
 test('saving a note in a file draws the page once', async () => {

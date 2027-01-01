@@ -155,10 +155,10 @@ document may hold 256 KiB. A cleared note is stored as null, because a page can
 change a field there but not remove one. One more document holds the review log
 and the stop setting.
 
-Drawing every table and chart is the slow part of a save, so a save on claude.ai
-draws them once, when the database reports the changed note. A report that
-changes no note and no stop setting, such as one of the review log alone, draws
-only the progress line.
+The page cannot be used while it draws its tables and charts, so a save on
+claude.ai draws them once, when the database reports the changed note. A report
+that changes no note and no stop setting, such as one of the review log alone,
+draws only the progress line and the review dates.
 
 A page on claude.ai cannot write to the bucket. Its notes are copied there when
 the [refresh skill](../.claude/skills/refresh-journal/SKILL.md) runs, so until
